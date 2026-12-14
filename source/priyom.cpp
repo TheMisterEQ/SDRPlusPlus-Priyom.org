@@ -1,4 +1,4 @@
-// Priyom SDR++ plugin v2.3 load-fix - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
+// Priyom SDR++ plugin v2.5 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
 // Independent of Essential++; does not patch the SDR++ core or toolbar.
 // Priyom calendar protocol: https://github.com/priyom/calendar-web-viewer/blob/master/src/fetch-priyom.js
 // SPDX-License-Identifier: MIT
@@ -76,6 +76,18 @@ static FnCursorScreenPos g_fn_cursor_pos=nullptr;
 static FnWindowDrawList g_fn_draw_list=nullptr;
 static FnDummy g_fn_dummy=nullptr;
 static FnAddRectFilled g_fn_rect=nullptr;
+using FnBeginCombo=bool(*)(const char*,const char*,int);
+using FnEndCombo=void(*)();
+using FnBeginChild=bool(*)(const char*,const ImVec2&,bool,int);
+using FnEndChild=void(*)();
+using FnGetFont=void*(*)();
+using FnFindGlyph=const void*(*)(const void*,unsigned short);
+static FnBeginCombo g_fn_begin_combo=nullptr;
+static FnEndCombo g_fn_end_combo=nullptr;
+static FnBeginChild g_fn_begin_child=nullptr;
+static FnEndChild g_fn_end_child=nullptr;
+static FnGetFont g_fn_get_font=nullptr;
+static FnFindGlyph g_fn_find_glyph=nullptr;
 static bool optional_flag_drawing_available(){
     return g_fn_cursor_pos && g_fn_draw_list && g_fn_dummy && g_fn_rect;
 }
@@ -111,6 +123,8 @@ struct WinFileTime {u32 lo,hi;};
 struct WinSystemTime {unsigned short year,month,dayOfWeek,day,hour,minute,second,milliseconds;};
 DLLIMPORT void __stdcall GetSystemTimeAsFileTime(WinFileTime*);
 DLLIMPORT void __stdcall GetSystemTime(WinSystemTime*);
+DLLIMPORT void __stdcall GetLocalTime(WinSystemTime*);
+DLLIMPORT unsigned short __stdcall GetUserDefaultUILanguage();
 DLLIMPORT void* __stdcall GetModuleHandleA(const char*);
 DLLIMPORT u32 __stdcall GetModuleFileNameA(void*,char*,u32);
 DLLIMPORT void* __stdcall GetProcAddress(void*,const char*);
@@ -168,7 +182,7 @@ static void* g_thread=0;static volatile long g_stop=0,g_force_refresh=0;
 static void* g_lock=0; // SRWLOCK (SRWLOCK_INIT is zero)
 static priyom::Event g_events[1024];static int g_count=0,g_fetch_state=0;
 static priyom::i64 g_last_fetch=0;
-static priyom::qth::Entry g_qth_catalog[256];static int g_qth_count=0;
+static priyom::qth::Entry g_qth_catalog[1024];static int g_qth_count=0;
 static volatile int g_qth_generation=0;
 static volatile priyom::i64 g_last_qth_fetch=0;
 static priyom::Key g_armed[512];static int g_armed_count=0;
@@ -197,7 +211,7 @@ static bool g_column_dirty=false;
 // geometry is independent of the ImGui window title and of the PL/EN build.
 // Desired visible grid: six column widths + seven 1px boundaries = 522px.
 // Border-to-grid margins: 10px left and 10px right, at 100% UI scale.
-static ImVec2 g_floating_size(542.0f,320.0f);
+static ImVec2 g_floating_size(850.0f,320.0f);
 static ImVec2 g_last_floating_size(0.0f,0.0f);
 static bool g_floating_size_observed=false,g_floating_size_dirty=false;
 // Apply the saved/default width once with ImGuiCond_Always to override old
@@ -207,6 +221,7 @@ static bool g_apply_floating_size_first_frame=true;
 // Both panels share one UTC clock cache, formatted at most once per second.
 static priyom::i64 g_utc_clock_second=-1;
 static char g_utc_clock_text[24]="UTC --:--:--";
+static char g_local_clock_text[24]="LOCAL --:--:--";
 static char g_utc_clock_full[48]={0};
 // ImGuiIO layout for SDR++ 1.3.2 (unchanged in 2026-11-18 nightly):
 // MousePos=0xD04, MouseWheel=0xD14. Check MousePos against GetMousePos()
@@ -299,9 +314,11 @@ static void update_utc_clock(priyom::i64 now){
     append(g_utc_clock_full,sizeof(g_utc_clock_full)," ");
     append_utc_hms(g_utc_clock_full,sizeof(g_utc_clock_full),now);
     append(g_utc_clock_full,sizeof(g_utc_clock_full)," UTC");
+    WinSystemTime local={};GetLocalTime(&local);
+    copy(g_local_clock_text,sizeof(g_local_clock_text),"LOCAL ");append_pad(g_local_clock_text,sizeof(g_local_clock_text),local.hour,2);append(g_local_clock_text,sizeof(g_local_clock_text),":");append_pad(g_local_clock_text,sizeof(g_local_clock_text),local.minute,2);append(g_local_clock_text,sizeof(g_local_clock_text),":");append_pad(g_local_clock_text,sizeof(g_local_clock_text),local.second,2);
 }
 static void event_time(const priyom::Event&e,char*out,usize cap){out[0]=0;priyom::i64 day=e.utc/86400,sec=e.utc%86400;append_date(out,cap,day);append(out,cap," ");append_pad(out,cap,(unsigned)(sec/3600),2);append(out,cap,":");append_pad(out,cap,(unsigned)((sec/60)%60),2);}
-static void event_freq(const priyom::Event&e,char*out,usize cap){out[0]=0;if(e.search||e.hz<=0){copy(out,cap,"Search");return;}
+static void event_freq(const priyom::Event&e,char*out,usize cap){out[0]=0;if(e.search||e.hz<=0){copy(out,cap,PRIYOM_SCAN);return;}
     u64 hz=(u64)(e.hz+0.5);append_int(out,cap,hz/1000);if(hz%1000){append(out,cap,".");append_pad(out,cap,(unsigned)(hz%1000),3);while(slen(out)&&out[slen(out)-1]=='0')out[slen(out)-1]=0;}
     append(out,cap," kHz ");append(out,cap,e.mode);
 }
@@ -331,6 +348,12 @@ static void resolve_optional_imgui(){
     g_fn_draw_list=(FnWindowDrawList)GetProcAddress(core,"?GetWindowDrawList@ImGui@@YAPEAUImDrawList@@XZ");
     g_fn_dummy=(FnDummy)GetProcAddress(core,"?Dummy@ImGui@@YAXAEBUImVec2@@@Z");
     g_fn_rect=(FnAddRectFilled)GetProcAddress(core,"?AddRectFilled@ImDrawList@@QEAAXAEBUImVec2@@0IMH@Z");
+    g_fn_begin_combo=(FnBeginCombo)GetProcAddress(core,"?BeginCombo@ImGui@@YA_NPEBD0H@Z");
+    g_fn_end_combo=(FnEndCombo)GetProcAddress(core,"?EndCombo@ImGui@@YAXXZ");
+    g_fn_begin_child=(FnBeginChild)GetProcAddress(core,"?BeginChild@ImGui@@YA_NPEBDAEBUImVec2@@_NH@Z");
+    g_fn_end_child=(FnEndChild)GetProcAddress(core,"?EndChild@ImGui@@YAXXZ");
+    g_fn_get_font=(FnGetFont)GetProcAddress(core,"?GetFont@ImGui@@YAPEAUImFont@@XZ");
+    g_fn_find_glyph=(FnFindGlyph)GetProcAddress(core,"?FindGlyphNoFallback@ImFont@@QEBAPEBUImFontGlyph@@G@Z");
 }
 static void* selected_vfo(){
     // Only read the verified WaterFall x64 layout. Never create map entries for an absent VFO.
@@ -544,8 +567,7 @@ static void track_column_widths(bool floating){
     }
     if(g_column_dirty&&!mouse_down)save_column_widths();
 }
-static void paint_qth_flag(const char*country){
-    const char*iso=priyom::qth::country_code(country);
+static void paint_iso_flag(const char*iso){
     if(!priyom::flags::get(iso) || !optional_flag_drawing_available())return;
     ImVec2 p=g_fn_cursor_pos();
     ImDrawList*draw=g_fn_draw_list();
@@ -557,17 +579,19 @@ static void paint_qth_flag(const char*country){
     });
     g_fn_dummy(ImVec2(20.0f,15.0f));ui_SameLine(0.0f,3.0f);
 }
+static void paint_qth_flag(const char*country){paint_iso_flag(priyom::qth::country_code(country));}
 static bool armed(const priyom::Key&k){for(int i=0;i<g_armed_count;i++)if(priyom::key_equal(g_armed[i],k))return true;return false;}
 static void save_ini(){
     if(!g_ini_path[0])return;
     char*buf=g_settings_write_buf;buf[0]=0;
-    append(buf,60000,"; SDR++ Priyom V2.4 - all plugin settings in one file\r\n");
+    append(buf,60000,"; SDR++ Priyom V2.5 - all plugin settings in one file\r\n");
     append(buf,60000,"[Window]\r\nwidth=");
     append_int(buf,60000,(unsigned)(g_floating_size.x+0.5f));
     append(buf,60000,"\r\nheight=");
     append_int(buf,60000,(unsigned)(g_floating_size.y+0.5f));
     append(buf,60000,"\r\nopacity=");
     append_int(buf,60000,(unsigned)(g_opacity_percent+0.5f));
+    append(buf,60000,"\r\nlanguage=");append(buf,60000,priyom_language_ids[priyom_language]);
     append(buf,60000,"\r\n\r\n[Table]\r\nsidebar=");
     for(int view=0;view<2;view++){
         if(view==1)append(buf,60000,"floating=");
@@ -655,7 +679,8 @@ static bool load_ini(){
             if(*sep=='='){
                 *sep=0;const char*value=sep+1;
                 unsigned n=0;const char*end=value;
-                if(section==1&&ini_number(end,n)&&!*end){
+                if(section==1&&seq(line,"language")){int lang=priyom_language_index(value);if(lang>=0)priyom_language=lang;}
+                else if(section==1&&ini_number(end,n)&&!*end){
                     if(seq(line,"width")&&n>=180&&n<=1000000)g_floating_size.x=(float)n;
                     else if(seq(line,"height")&&n>=120&&n<=1000000)g_floating_size.y=(float)n;
                     else if(seq(line,"opacity")&&n>=20&&n<=100)g_opacity_percent=(float)n;
@@ -727,7 +752,7 @@ static bool fetch_json(char*body,u32 cap,u32&used){
 // when Refresh is pressed. Never guess a location from station ID or language.
 static bool fetch_qth_page(const wchar_t*path,char*body,u32 cap,u32&used){
     used=0;body[0]=0;
-    void*session=WinHttpOpen(L"SDRpp-Priyom/2.3",0,0,0,0);if(!session)return false;
+    void*session=WinHttpOpen(L"SDRpp-Priyom/2.5",0,0,0,0);if(!session)return false;
     WinHttpSetTimeouts(session,5000,5000,5000,6000);
     void*conn=WinHttpConnect(session,L"priyom.org",443,0);
     if(!conn){WinHttpCloseHandle(session);return false;}
@@ -753,36 +778,50 @@ static bool fetch_qth_page(const wchar_t*path,char*body,u32 cap,u32&used){
     body[used]=0;return ok;
 }
 static bool refresh_qth_catalog(){
-    struct Index{const wchar_t*path;int country_column;};
-    static const Index pages[]={
-      {L"/number-stations/english",2},{L"/number-stations/german",2},
-      {L"/number-stations/slavic",2},{L"/number-stations/other",2},
-      {L"/number-stations/morse",1},{L"/number-stations/digital",1}
-    };
-    static char html[512*1024];static priyom::qth::Entry parsed[256];
-    int count=0,successful=0;
-    for(unsigned i=0;i<sizeof(pages)/sizeof(pages[0]);i++){
+    static const wchar_t* pages[]={L"/number-stations/english",L"/number-stations/german",
+        L"/number-stations/slavic",L"/number-stations/other",L"/number-stations/morse",L"/number-stations/digital"};
+    static char html[2*1024*1024];static priyom::qth::Entry parsed[1024];
+    static priyom::qth::Entry old[1024];static char stations[1024][24];
+    int count=0,successful=0,station_count=0,old_count=0;
+    AcquireSRWLockShared(&g_lock);
+    old_count=g_qth_count;for(int i=0;i<old_count;i++)old[i]=g_qth_catalog[i];
+    for(int i=0;i<g_count;i++){
+        bool found=false;for(int j=0;j<station_count;j++)if(priyom::qth::equals(stations[j],g_events[i].station)){found=true;break;}
+        if(!found&&station_count<1024)copy(stations[station_count++],24,g_events[i].station);
+    }
+    ReleaseSRWLockShared(&g_lock);
+    for(const wchar_t*path:pages){
         if(InterlockedCompareExchange(&g_stop,0,0))return false;
-        u32 used=0;
-        if(!fetch_qth_page(pages[i].path,html,sizeof(html),used))continue;
-        if(priyom::qth::parse_index(html,used,pages[i].country_column,parsed,count,256)>0)++successful;
+        u32 used=0;if(!fetch_qth_page(path,html,sizeof(html),used))continue;
+        if(priyom::qth::parse_index(html,used,1,parsed,count,1024)>0)++successful;
     }
-    // Optional Priyom operators mapping supplies countries for modes with
-    // empty Country cells (e.g. XPA2 / Russian 7). Never overwrite explicit
-    // countries from the individual station indexes.
-    if(!InterlockedCompareExchange(&g_stop,0,0)){
-        u32 used=0;
-        if(fetch_qth_page(L"/number-stations/operators",html,sizeof(html),used))
-            priyom::qth::parse_operators(html,used,parsed,count,256);
+    u32 used=0;
+    if(!InterlockedCompareExchange(&g_stop,0,0)&&fetch_qth_page(L"/number-stations/operators",html,sizeof(html),used))
+        priyom::qth::parse_operators(html,used,parsed,count,1024);
+    if(!InterlockedCompareExchange(&g_stop,0,0)&&fetch_qth_page(L"/number-stations/operators/polish-11/digital-modes",html,sizeof(html),used))
+        priyom::qth::parse_variants(html,used,parsed,count,1024);
+    // Inspect every currently scheduled unique ID missing from the catalog.
+    // No blanket station-prefix country guesses. Cached entries survive network errors.
+    for(int i=0;i<station_count;i++){
+        if(InterlockedCompareExchange(&g_stop,0,0))return false;
+        if(priyom::qth::find(parsed,count,stations[i])||priyom::qth::find(old,old_count,stations[i]))continue;
+        char url[256];if(!priyom::build_station_url(stations[i],false,url,sizeof(url)))continue;
+        const char*p=url;int slashes=0;while(*p&&slashes<3){if(*p=='/')++slashes;if(slashes<3)++p;}
+        if(*p!='/')continue;
+        wchar_t path[256];int n=0;while(*p&&n<255)path[n++]=(wchar_t)(unsigned char)*p++;path[n]=0;
+        if(fetch_qth_page(path,html,sizeof(html),used)){
+            const char*country=priyom::qth::location_country(html,used);
+            // Shared operator pages may contain a variant table; use explicit IDs.
+            priyom::qth::parse_variants(html,used,parsed,count,1024);
+            if(country&&!priyom::qth::find(parsed,count,stations[i]))priyom::qth::set(parsed,count,1024,stations[i],country);
+        }
     }
-    if(!successful)return false;
+    if(!count&&!successful)return false;
     AcquireSRWLockExclusive(&g_lock);
-    // Merge results: failures on individual pages do not delete known QTH.
-    for(int i=0;i<count;i++)priyom::qth::set(g_qth_catalog,g_qth_count,256,parsed[i].station,parsed[i].country);
+    for(int i=0;i<count;i++)priyom::qth::set(g_qth_catalog,g_qth_count,1024,parsed[i].station,parsed[i].country);
     __atomic_store_n(&g_last_qth_fetch,utc_now(),__ATOMIC_RELEASE);
     __atomic_add_fetch(&g_qth_generation,1,__ATOMIC_RELEASE);
-    ReleaseSRWLockExclusive(&g_lock);
-    return true;
+    ReleaseSRWLockExclusive(&g_lock);return true;
 }
 static u32 __stdcall worker(void*){
     static char body[4*1024*1024];static priyom::Event parsed[1024];
@@ -861,26 +900,11 @@ static void event_clock(const priyom::Event&e,priyom::i64 now,char*out,usize cap
     append_pad(out,cap,(unsigned)(seconds/3600),2);append(out,cap,":");
     append_pad(out,cap,(unsigned)((seconds/60)%60),2);
 }
-static void opacity_slider(bool floating){
-    ui_SameLine(0,5);
-    ImVec2 avail=ui_GetContentRegionAvail();
-    float width=avail.x-5.0f;
-    if(floating&&width>120.0f)width=120.0f;
-    if(!floating&&width>120.0f)width=120.0f;
-    if(width<52.0f)width=52.0f;
-    ui_SetNextItemWidth(width);
-    if(ui_SliderFloat(floating?"##priyom_alpha_float":"##priyom_alpha_side",&g_opacity_percent,20.0f,100.0f,"%.0f%%",0)){
-        g_opacity_dirty=true;
-    }
-    if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_OPACITY);
-    // Save only after releasing the slider, never during window dragging.
-    if(g_opacity_dirty&&ui_IsItemDeactivatedAfterEdit()){
-        save_opacity();g_opacity_dirty=false;
-    }
-}
-static priyom::qth::Entry g_ui_qth[256];static int g_ui_qth_count=0;static int g_ui_qth_generation=-1;
+static priyom::qth::Entry g_ui_qth[1024];static int g_ui_qth_count=0;static int g_ui_qth_generation=-1;
 static priyom::Event g_ui_snapshot[1024];
 static int g_ui_rows[1024];
+static const char* g_ui_event_qth[1024];
+static priyom::i64 g_ui_next_expiry=0;
 static int g_ui_snapshot_count=0,g_ui_row_count=0;
 // Cache countdown text once per UTC second across the sidebar and floating view.
 static char g_ui_countdowns[1024][24];
@@ -906,11 +930,14 @@ static void update_ui_cache(priyom::i64 now){
         for(int i=0;i<g_count;i++)g_ui_snapshot[i]=g_events[i];
         ReleaseSRWLockShared(&g_lock);
     }
-    if(generation!=g_ui_generation||qth_changed||now!=g_ui_rows_second||g_filter_revision!=g_ui_filter_revision){
+    if(generation!=g_ui_generation||qth_changed)for(int i=0;i<g_ui_snapshot_count;i++)g_ui_event_qth[i]=priyom::qth::find(g_ui_qth,g_ui_qth_count,g_ui_snapshot[i].station);
+    if(generation!=g_ui_generation||qth_changed||now>=g_ui_next_expiry||now<g_ui_rows_second||g_filter_revision!=g_ui_filter_revision){
+        g_ui_next_expiry=now+86400;
         g_ui_row_count=0;
         for(int i=0;i<g_ui_snapshot_count&&g_ui_row_count<1024;i++){
             const priyom::Event& e=g_ui_snapshot[i];
-            const char* qth=priyom::qth::find(g_ui_qth,g_ui_qth_count,e.station);
+            const char* qth=g_ui_event_qth[i];
+            if(e.utc>now-60&&e.utc+60<g_ui_next_expiry)g_ui_next_expiry=e.utc+60;
             if(e.utc>now-60&&priyom::filter_match_event(e,g_station_filter,
                     qth?priyom_display_country(qth):nullptr))
                 g_ui_rows[g_ui_row_count++]=i;
@@ -929,7 +956,8 @@ static void update_ui_cache(priyom::i64 now){
 // LAST SUCCESSFULLY downloaded AND parsed Priyom calendar. A failed attempt
 // never replaces that timestamp. All displayed strings are ASCII only.
 static void refresh_button(){
-    if(ui_Button(PRIYOM_REFRESH,ImVec2()))request_refresh();
+    char button[96];copy(button,sizeof(button),PRIYOM_REFRESH);append(button,sizeof(button),"###priyom_refresh");
+    if(ui_Button(button,ImVec2()))request_refresh();
     if(!ui_IsItemHovered(0))return;
     priyom::i64 last=0;
     int fetch_state=0;
@@ -941,7 +969,7 @@ static void refresh_button(){
         ui_SetTooltip(PRIYOM_NO_UPDATE);
         return;
     }
-    char tooltip[160]=PRIYOM_LAST_UPDATE;
+    char tooltip[384];copy(tooltip,sizeof(tooltip),PRIYOM_LAST_UPDATE);
     append_date(tooltip,sizeof(tooltip),last/86400);
     append(tooltip,sizeof(tooltip)," ");
     append_utc_hms(tooltip,sizeof(tooltip),last);
@@ -949,24 +977,84 @@ static void refresh_button(){
     if(fetch_state==2)append(tooltip,sizeof(tooltip),PRIYOM_LAST_FAILED);
     ui_SetTooltip("%s",tooltip);
 }
-static void global_auto_and_clock(bool floating,priyom::i64 now){
-    // One persisted master state, two independent ImGui IDs. The per-event
-    // checkboxes remain selected when the master switch is turned OFF.
-    ImVec2 width=ui_GetContentRegionAvail();
-    if(ui_Checkbox(floating?PRIYOM_AUTO_TUNE "##priyom_master_float":
-                           PRIYOM_AUTO_TUNE "##priyom_master_side",&g_auto_global)){
-        save_global_auto(); // one disk write per user change, never per frame
+static void stable_label(char*out,unsigned cap,const char*text,const char*id){copy(out,cap,text);append(out,cap,"###");append(out,cap,id);}
+static void check_font(){
+    static void*last=nullptr;static int last_language=-1;
+    void*font=g_fn_get_font?g_fn_get_font():nullptr;
+    if(font==last&&last_language==priyom_language)return;last=font;last_language=priyom_language;
+    bool ascii=priyom_language!=0&&(!g_fn_find_glyph||!font);
+    if(!ascii&&priyom_language!=0){
+        static const unsigned short glyphs[6][5]={{0},{0x0416,0x044f,0x0451,0},{0x0416,0x0456,0x0457,0x0454,0},{0x00e4,0x00f6,0x00fc,0x00df,0},{0x00f1,0x00e1,0x00f3,0},{0x0142,0x015b,0x017c,0x0105,0}};
+        for(int i=0;i<5&&glyphs[priyom_language][i];i++)if(!g_fn_find_glyph(font,glyphs[priyom_language][i]))ascii=true;
     }
-    if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_MASTER);
-    // Avoid clipping the clock in narrow SDR++ sidebars.
-    if(width.x>=320.0f)ui_SameLine(0,12);
-    update_utc_clock(now);
-    // ### keeps the ImGui ID stable when the displayed seconds change.
-    // Both views use the same URL but have independent widget IDs.
-    char clock_label[80];copy(clock_label,sizeof(clock_label),g_utc_clock_text);
-    append(clock_label,sizeof(clock_label),floating?"###priyom_utc_clock_float":"###priyom_utc_clock_side");
-    if(ui_Selectable(clock_label,false,0,ImVec2()))open_schedule();
+    if(ascii!=priyom_ascii_font){priyom_ascii_font=ascii;++g_filter_revision;}
+}
+static void choose_language(int lang){
+    if(lang!=priyom_language){priyom_language=lang;++g_filter_revision;save_ini();}
+}
+static const char* language_name(int lang){
+    void*font=g_fn_get_font?g_fn_get_font():nullptr;
+    if(lang==1||lang==2){if(!font||!g_fn_find_glyph||!g_fn_find_glyph(font,0x0420)||!g_fn_find_glyph(font,0x0457))return priyom_language_ascii[lang];}
+    if(lang==4&&(!font||!g_fn_find_glyph||!g_fn_find_glyph(font,0x00f1)))return priyom_language_ascii[lang];
+    return priyom_language_names[lang];
+}
+static void language_selector(){
+    const char*name=language_name(priyom_language);
+    paint_iso_flag(priyom_language_flags[priyom_language]);
+    if(g_fn_begin_combo&&g_fn_end_combo){
+        ui_SetNextItemWidth(116);
+        if(g_fn_begin_combo("##language",name,0)){
+            for(int i=0;i<6;i++){
+                ui_PushID(i);paint_iso_flag(priyom_language_flags[i]);
+                if(ui_Selectable(language_name(i),i==priyom_language,0,ImVec2()))choose_language(i);
+                ui_PopID();
+            }g_fn_end_combo();
+        }
+    }else{
+        // Core versions without the optional combo exports still permit language selection.
+        char label[80];stable_label(label,sizeof(label),name,"language_cycle");
+        if(ui_Button(label,ImVec2(116,0)))choose_language((priyom_language+1)%6);
+    }
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_LANGUAGE);
+}
+static void toolbar(bool floating,priyom::i64 now){
+    ui_PushID(floating?8251:8252);
+    check_font();
+    // In a narrow sidebar the entire single-line toolbar scrolls horizontally.
+    // A wide floating window uses the normal content area.
+    float minimum=floating?810.0f:925.0f;
+    bool child=g_fn_begin_child&&g_fn_end_child&&ui_GetContentRegionAvail().x<minimum;
+    if(child)g_fn_begin_child("##toolbar_scroll",ImVec2(0,43),false,(1<<11));
+    if(!floating){
+        if(ui_Button(g_float_open?PRIYOM_HIDE_WINDOW:PRIYOM_SHOW_WINDOW,ImVec2()))g_float_open=!g_float_open;
+        ui_SameLine(0,5);
+    }
+    refresh_button();ui_SameLine(0,7);
+    if(ui_Checkbox("Auto##master",&g_auto_global))save_global_auto();
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_TOOLTIP_MASTER);
+    ui_SameLine(0,7);update_utc_clock(now);
+    char label[80];stable_label(label,sizeof(label),g_utc_clock_text,"utc_clock");
+    if(ui_Selectable(label,false,0,ImVec2(105,0)))open_schedule();
     if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_CLOCK,g_utc_clock_full);
+    ui_SameLine(0,7);ui_TextUnformatted(g_local_clock_text,0);
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_LOCAL_TIME);
+    ui_SameLine(0,7);language_selector();
+    ui_SameLine(0,7);
+    stable_label(label,sizeof(label),PRIYOM_SCHEDULE,"main_schedule");
+    if(ui_Button(label,ImVec2()))open_schedule();
+    // Reserve 100px at right edge, even if the title or language grows.
+    ui_SameLine(0,7);
+    if(g_fn_get_cursor_x&&g_fn_set_cursor_x){
+        float x=g_fn_get_cursor_x(),right=x+ui_GetContentRegionAvail().x;
+        float target=right-105.0f;
+        if(child&&target<minimum-113.0f)target=minimum-113.0f;
+        if(target>x)g_fn_set_cursor_x(target);
+    }
+    ui_SetNextItemWidth(100.0f);
+    if(ui_SliderFloat("##opacity",&g_opacity_percent,20,100,"%.0f%%",0))g_opacity_dirty=true;
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_TOOLTIP_OPACITY);
+    if(g_opacity_dirty&&ui_IsItemDeactivatedAfterEdit()){save_opacity();g_opacity_dirty=false;}
+    if(child)g_fn_end_child();ui_PopID();
 }
 static void station_search(bool floating){
     // One shared filter for floating and sidebar views; no network calls.
@@ -995,34 +1083,12 @@ static float table_required_outer_width(int view){
 static float floating_minimum_width(){
     // Default width remains 542px. The user may resize freely, even below
     // the default table size (then ScrollX becomes available).
-    return 180.0f;
+    return 850.0f;
 }
 static void draw_panel(bool floating){
     // Only controls and table. Both panels share the same opacity and schedule.
     priyom::i64 now=utc_now();
-    if(!floating){
-        if(ui_Button(g_float_open?PRIYOM_HIDE_WINDOW:PRIYOM_SHOW_WINDOW,ImVec2()))g_float_open=!g_float_open;
-        ui_SameLine(0,5);
-        refresh_button();
-        opacity_slider(false);
-    }else{
-        refresh_button();
-        ui_SameLine(0,7);
-        if(ui_Checkbox("Auto##priyom_master_float",&g_auto_global))save_global_auto();
-        if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_AUTO);
-        ui_SameLine(0,7);
-        update_utc_clock(now);
-        char label[80];copy(label,sizeof(label),g_utc_clock_text);
-        append(label,sizeof(label),"###priyom_utc_clock_float");
-        // An auto-width ImGui Selectable occupies all remaining row width.
-        // Give UTC a fixed hitbox so it cannot intercept slider clicks.
-        if(ui_Selectable(label,false,0,ImVec2(105.0f,0.0f)))open_schedule();
-        opacity_slider(true); // inserts its own SameLine once
-
-    }
-    if(!floating){
-        global_auto_and_clock(false,now);
-    }
+    toolbar(floating,now);
     station_search(floating);
     update_ui_cache(now);
     int row_count=g_ui_row_count;
@@ -1087,7 +1153,7 @@ static void draw_panel(bool floating){
             }
             if(ui_Selectable(f,false,0,ImVec2())&&!e.search)tune(e);
             ui_TableNextColumn();
-            const char*country=priyom::qth::find(g_ui_qth,g_ui_qth_count,e.station);
+            const char*country=g_ui_event_qth[i];
             paint_qth_flag(country);
             // QTH ALWAYS displays full Priyom country name; never ISO abbreviations.
             ui_TextUnformatted(priyom_display_country(country),0);
@@ -1133,7 +1199,8 @@ static void window_frame(void*,ContextHook*){
     // Only the table owns vertical scrolling; the outer floating window should
     // not reserve a second scrollbar (it created the broad blank right stripe).
     const int floating_window_flags=(1<<3); // ImGuiWindowFlags_NoScrollbar
-    bool visible=ui_Begin(PRIYOM_WINDOW_TITLE "##priyom_floating",&g_float_open,floating_window_flags);
+    char title[128];stable_label(title,sizeof(title),PRIYOM_WINDOW_TITLE,"priyom_floating");
+    bool visible=ui_Begin(title,&g_float_open,floating_window_flags);
     if(g_float_open){
         ImVec2 pos=ui_GetWindowPos(),sz=ui_GetWindowSize();
         track_floating_size(sz,g_float_open);
@@ -1195,10 +1262,11 @@ void* operator new(usize,void*p) noexcept{return p;}
 void operator delete(void*) noexcept{}
 void operator delete(void*,usize) noexcept{}
 extern "C" {int _fltused=0;}
-EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,4,0,1};
+EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,0,1};
 EXPORT void _INIT_(){
     g_supported=supported_core();if(!g_supported)return;
     resolve_optional_imgui();
+    priyom_language=priyom_system_language(GetUserDefaultUILanguage());
     build_settings_path();
     if(!load_ini()){
         load_settings();load_opacity();load_global_auto();load_column_widths();load_floating_size();

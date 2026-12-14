@@ -7,7 +7,7 @@ namespace priyom { namespace qth {
 struct Entry {char station[24];char country[48];};
 static bool white(char c){return c==' '||c=='\t'||c=='\r'||c=='\n';}
 static char lower(char c){return c>='A'&&c<='Z'?c+('a'-'A'):c;}
-static bool equals(const char*a,const char*b){while(*a&&*b&&*a==*b){++a;++b;}return !*a&&!*b;}
+static bool equals(const char*a,const char*b){if(!a||!b)return false;while(*a&&*b&&lower(*a)==lower(*b)){++a;++b;}return !*a&&!*b;}
 static bool tag_match(const char*p,const char*end,const char*tag){
     if(p>=end||*p!='<')return false;++p;
     while(*tag&&p<end){if(lower(*p)!=*tag)return false;++p;++tag;}
@@ -45,9 +45,9 @@ static void strip_cell(const char*start,const char*end,char*out,unsigned cap){
 }
 static bool station_id(const char*s){
     int n=0;bool number=false;
-    for(;*s;s++,n++){if(n>=20||!((alpha(*s))||digit(*s)))return false;if(digit(*s))number=true;}
+    for(;*s;s++,n++){if(n>=20||(!n&&!alpha(*s))||!((alpha(*s))||digit(*s)))return false;if(digit(*s))number=true;}
     // Digital modes XPA/XPB/XP do not contain digits but are valid IDs.
-    return (n>=2&&number)||(n>=2&&n<=4&&s[-n]=='X');
+    return (n>=2&&number)||(n>=2&&n<=4&&lower(s[-n])=='x');
 }
 static bool valid_country(const char*country){
     // Priyom tables sometimes omit a Country cell entirely: then the HTML
@@ -60,7 +60,7 @@ static bool valid_country(const char*country){
         if(alpha(ch)){++letters;if(ch>='a'&&ch<='z')has_lowercase=true;}
         else if(!white(ch)&&ch!='-'&&ch!='\''&&ch!='('&&ch!=')'&&ch!='?'&&ch!='*')return false;
     }
-    return letters>=3 && has_lowercase && !equals(country,"Unknown");
+    return letters>=3 && has_lowercase && !equals(country,"Unknown")&&!equals(country,"N/A");
 }
 static void set(Entry*out,int&count,int cap,const char*station,const char*country){
     if(!station_id(station)||!country[0])return;
@@ -73,121 +73,102 @@ static void set(Entry*out,int&count,int cap,const char*station,const char*countr
         for(int j=0;j<=n;j++)out[i].country[j]=clean[j];return;
     }
     if(count>=cap)return;
-    unsigned j=0;for(;station[j]&&j<23;j++)out[count].station[j]=station[j];out[count].station[j]=0;
+    unsigned j=0;for(;station[j]&&j<23;j++)out[count].station[j]=(station[j]>='a'&&station[j]<='z')?station[j]-32:station[j];out[count].station[j]=0;
     for(j=0;clean[j]&&j<47;j++)out[count].country[j]=clean[j];out[count].country[j]=0;
     ++count;
 }
 static bool starts_cell(const char*p,const char*end){return tag_match(p,end,"td")||tag_match(p,end,"th");}
-static int country_header_index(const char*p,const char*end){
-    int col=0;
-    while(p<end){
-        while(p<end&&(*p!='<'||!starts_cell(p,end)))++p;
-        if(p>=end)break;
-        const char*body=after_tag(p,end);
-        const char*close=seek_tag(body,end,"/th");
-        const char*close_td=seek_tag(body,end,"/td");
-        if(close_td<close)close=close_td;
-        if(close>=end)break;
-        char heading[40]={0};strip_cell(body,close,heading,sizeof(heading));
-        const char expected[]="Country";
-        int j=0;while(expected[j]&&heading[j]&&lower(expected[j])==lower(heading[j]))++j;
-        if(!expected[j]&&!heading[j])return col;
-        ++col;p=after_tag(close,end);
-    }
-    return -1;
+// Small bounded HTML row decoder; honors both rowspan and colspan.
+static void copy_text(char*out,unsigned cap,const char*s){unsigned i=0;for(;s&&s[i]&&i+1<cap;i++)out[i]=s[i];out[i]=0;}
+static int attr_number(const char*p,const char*end,const char*name){
+    for(;p<end;p++){
+        if(!white(*p))continue;
+        const char*a=p+1,*b=name;while(a<end&&*b&&lower(*a)==*b){++a;++b;}
+        if(*b)continue;while(a<end&&white(*a))++a;if(a==end||*a++!='=')continue;
+        while(a<end&&white(*a))++a;if(a<end&&(*a=='"'||*a=='\''))++a;
+        int n=0;while(a<end&&digit(*a)&&n<64)n=n*10+*a++-'0';
+        return n>0&&n<=64?n:1;
+    }return 1;
 }
-static int parse_index(const char*html,unsigned length,int countryColumn,Entry*out,int&count,int cap){
-    if(!html||length<64||length>1024*1024||!out||countryColumn<1||countryColumn>3)return 0;
-    const char*end=html+length;const char*table=html;int added=0;
-    while((table=seek_tag(table,end,"table"))<end){
-        const char*start=after_tag(table,end);
-        const char*table_end=seek_tag(start,end,"/table");if(table_end==end)break;
-        // Parse only Priyom tables that explicitly have a Country heading.
-        // Unrelated tables on the page cannot accidentally contribute a QTH.
-        const char*header=seek_tag(start,table_end,"tr");
-        const char*header_end=header<table_end?seek_tag(after_tag(header,table_end),table_end,"/tr"):table_end;
-        if(header_end==table_end){table=after_tag(table_end,end);continue;}
-        // Derive the index from Priyom's ACTUAL headings, rather than assuming
-        // digital and voice pages always use the same layout.
-        const int real_country_col=country_header_index(header,header_end);
-        if(real_country_col<1||real_country_col>4){table=after_tag(table_end,end);continue;}
-        const char*p=after_tag(header_end,table_end);
-        while((p=seek_tag(p,table_end,"tr"))<table_end){
-            p=after_tag(p,table_end);const char*rowend=seek_tag(p,table_end,"/tr");if(rowend==table_end)break;
-            const char*cell=p;int col=0;char station[48]={0},country[72]={0};
-            while(cell<rowend){
-                while(cell<rowend&&(*cell!='<'||!starts_cell(cell,rowend)))++cell;
-                if(cell>=rowend)break;
-                const char*body=after_tag(cell,rowend);const char*close=seek_tag(body,rowend,"/td");
-                const char*close_th=seek_tag(body,rowend,"/th");if(close_th<close)close=close_th;
-                if(close>=rowend)break;
-                if(col==0)strip_cell(body,close,station,sizeof(station));
-                if(col==real_country_col)strip_cell(body,close,country,sizeof(country));
-                ++col;cell=after_tag(close,rowend);
+struct Row {char cell[8][256];bool present[8];};
+struct Span {char cell[256];int left;};
+struct TableReader{
+    Span span[8];
+    const char*p,*end;
+    void init(const char*start,const char*finish){p=start;end=finish;for(int i=0;i<8;i++)span[i].left=0;}
+    bool next(Row&r){
+        const char*row=seek_tag(p,end,"tr");if(row==end)return false;
+        const char*cell=after_tag(row,end);const char*rowend=seek_tag(cell,end,"/tr");if(rowend==end)return false;
+        p=after_tag(rowend,end);
+        for(int i=0;i<8;i++){r.present[i]=span[i].left>0;r.cell[i][0]=0;if(r.present[i]){copy_text(r.cell[i],256,span[i].cell);--span[i].left;}}
+        int col=0;
+        while(cell<rowend){
+            while(cell<rowend&&(*cell!='<'||!starts_cell(cell,rowend)))++cell;
+            if(cell>=rowend)break;
+            const char*body=after_tag(cell,rowend);const char*close=seek_tag(body,rowend,"/td");
+            const char*th=seek_tag(body,rowend,"/th");if(th<close)close=th;
+            if(close>=rowend)break;
+            while(col<8&&r.present[col])++col;
+            if(col>=8)break;
+            int rs=attr_number(cell,body,"rowspan"),cs=attr_number(cell,body,"colspan");
+            char value[256]={0};strip_cell(body,close,value,sizeof(value));
+            for(int j=0;j<cs&&col+j<8;j++){
+                int k=col+j;r.present[k]=true;copy_text(r.cell[k],256,value);
+                if(rs>1){span[k].left=rs-1;copy_text(span[k].cell,256,value);}
             }
-            int before=count;
-            if(col>real_country_col&&station_id(station))set(out,count,cap,station,country);
-            added+=count-before;p=after_tag(rowend,table_end);
-        }
-        table=after_tag(table_end,end);
+            col+=cs;cell=after_tag(close,rowend);
+        }return true;
     }
-    return added;
-}
-// Country from Priyom operators list for modes that have an empty Country
-// field on their own index (e.g. XPA2), without inventing a location.
-static const char*find(const Entry*,int,const char*); // forward declaration
-static void add_modes(Entry*out,int&count,int cap,const char*list,const char*country){
-    for(const char*p=list;*p;){
-        while(*p&&!alpha(*p))++p;
-        if(!*p)break;
-        char token[24]={0};int n=0;
-        while((alpha(*p)||digit(*p))&&n<23)token[n++]=*p++;
-        while(alpha(*p)||digit(*p))++p; // discard oversized names
-        if(station_id(token)&&!find(out,count,token))set(out,count,cap,token,country);
-    }
-}
-static int parse_operators(const char*html,unsigned length,Entry*out,int&count,int cap){
-    if(!html||!out||length<64||length>1024*1024)return 0;
-    const char*end=html+length;const char*table=html;
-    int before=count;
-    while((table=seek_tag(table,end,"table"))<end){
-        const char*start=after_tag(table,end);
-        const char*table_end=seek_tag(start,end,"/table");if(table_end==end)break;
-        const char*header=seek_tag(start,table_end,"tr");
-        const char*header_end=header<table_end?seek_tag(after_tag(header,table_end),table_end,"/tr"):table_end;
-        if(header_end==table_end||country_header_index(header,header_end)!=1){table=after_tag(table_end,end);continue;}
-        const char*row=after_tag(header_end,table_end);
-        while((row=seek_tag(row,table_end,"tr"))<table_end){
-            const char*cell=after_tag(row,table_end);
-            const char*rowend=seek_tag(cell,table_end,"/tr");if(rowend==table_end)break;
-            int col=0;char country[72]={0},active[400]={0},inactive[400]={0};
-            while(cell<rowend){
-                while(cell<rowend&&(*cell!='<'||!starts_cell(cell,rowend)))++cell;
-                if(cell>=rowend)break;
-                const char*body=after_tag(cell,rowend);
-                const char*close=seek_tag(body,rowend,"/td");
-                const char*close_th=seek_tag(body,rowend,"/th");if(close_th<close)close=close_th;
-                if(close>=rowend)break;
-                if(col==1)strip_cell(body,close,country,sizeof(country));
-                if(col==2)strip_cell(body,close,active,sizeof(active));
-                if(col==3)strip_cell(body,close,inactive,sizeof(inactive));
-                ++col;cell=after_tag(close,rowend);
-            }
-            if(valid_country(country)){add_modes(out,count,cap,active,country);add_modes(out,count,cap,inactive,country);}
-            row=after_tag(rowend,table_end);
-        }
-        table=after_tag(table_end,end);
-    }
-    return count-before;
-}
+};
 static const char*find(const Entry*entries,int count,const char*station){
     for(int i=0;i<count;i++)if(equals(entries[i].station,station))return entries[i].country;
     return 0;
 }
+static void add_modes(Entry*out,int&count,int cap,const char*list,const char*country,bool overwrite=false){
+    for(const char*p=list;*p;){
+        while(*p&&!alpha(*p))++p;if(!*p)break;
+        char token[24]={0};int n=0;
+        while((alpha(*p)||digit(*p))&&n<23)token[n++]=*p++;
+        bool overflow=alpha(*p)||digit(*p);
+        while(alpha(*p)||digit(*p))++p;
+        if(!overflow&&station_id(token)&&(overwrite||!find(out,count,token)))set(out,count,cap,token,country);
+    }
+}
+static int parse_catalog(const char*html,unsigned length,Entry*out,int&count,int cap,bool operators){
+    if(!html||!out||length>2*1024*1024)return 0;
+    const char*end=html+length,*table=html;int before=count;
+    // The parser runs exclusively on the network worker (or single-threaded tests).
+    static TableReader reader;static Row r;
+    while((table=seek_tag(table,end,"table"))<end){
+        const char*start=after_tag(table,end),*finish=seek_tag(start,end,"/table");
+        if(finish==end)break;
+        reader.init(start,finish);int ci=-1;char previous[256]={0};
+        while(reader.next(r)){
+            if(equals(r.cell[0],operators?"Operator":"ID")){
+                ci=-1;previous[0]=0;
+                for(int i=1;i<8;i++)if(equals(r.cell[i],"Country")){ci=i;break;}
+                continue;
+            }
+            if(ci<1||!r.present[ci])continue;
+            const char*country=r.cell[ci];
+            if(equals(country,"^"))country=previous;
+            else copy_text(previous,sizeof(previous),country);
+            if(!valid_country(country))continue;
+            if(!operators){
+                if(station_id(r.cell[0]))set(out,count,cap,r.cell[0],country);
+                // Only parse grouped IDs when explicitly separated by / or comma.
+                else {bool group=false;for(const char*p=r.cell[0];*p;p++)if(*p==','||*p=='/')group=true;
+                    if(group)add_modes(out,count,cap,r.cell[0],country,true);}
+            }else for(int i=ci+1;i<8;i++)if(r.present[i])add_modes(out,count,cap,r.cell[i],country);
+        }
+        table=after_tag(finish,end);
+    }return count-before;
+}
+static int parse_index(const char*html,unsigned length,int,Entry*out,int&count,int cap){return parse_catalog(html,length,out,count,cap,false);}
+static int parse_operators(const char*html,unsigned length,Entry*out,int&count,int cap){return parse_catalog(html,length,out,count,cap,true);}
 // The ISO code is only for flag display. Country text ALWAYS comes from Priyom.
 struct Code {const char*country;const char*iso;};
-static const char*country_code(const char*country){
-    static const Code c[]={
+static const Code countries[]={
         {"Poland","PL"},{"Russia","RU"},{"Ukraine","UA"},{"United States","US"},
         {"United Kingdom(?)","GB"},{"Czechia","CZ"},
         {"United Kingdom","GB"},{"Germany","DE"},{"Austria","AT"},{"Romania","RO"},
@@ -197,11 +178,56 @@ static const char*country_code(const char*country){
         {"Italy","IT"},{"Belarus","BY"},{"Serbia","RS"},{"Czech Republic","CZ"},
         {"Moldova","MD"},{"Hungary","HU"},{"Australia","AU"},{"Canada","CA"},
         {"Iran","IR"},{"India","IN"},{"Turkey","TR"},{"Japan","JP"},
-        {"Slovakia","SK"},{"Lithuania","LT"},{"Latvia","LV"},{"Estonia","EE"}
+        {"Slovakia","SK"},{"Lithuania","LT"},{"Latvia","LV"},{"Estonia","EE"},{"Belgium","BE"},{"Switzerland","CH"},{"Colombia","CO"},{"Denmark","DK"},{"Finland","FI"},{"Greece","GR"},{"Croatia","HR"},{"Indonesia","ID"},{"Ireland","IE"},{"Luxembourg","LU"},{"Netherlands","NL"},{"Norway","NO"},{"Slovenia","SI"},{"Thailand","TH"},{"Portugal","PT"},{"Mexico","MX"},{"Brazil","BR"},{"Argentina","AR"},{"South Africa","ZA"},{"Pakistan","PK"},{"Philippines","PH"}
     };
-    if(!country)return 0;
-    for(unsigned i=0;i<sizeof(c)/sizeof(c[0]);i++)if(equals(c[i].country,country))return c[i].iso;
+static bool country_equal(const char*a,const char*b){
+    if(!a||!b)return false;while(*a&&*b&&lower(*a)==lower(*b)){++a;++b;}
+    if(*b)return false;
+    while(white(*a))++a;
+    return !*a||equals(a,"(?)")||equals(a,"?");
+}
+static const char*country_code(const char*country){
+    for(const Code& c:countries)if(country_equal(country,c.country))return c.iso;
     return 0;
+}
+// Accept a station detail Location only if it explicitly names a single country.
+// Match words, not substrings; multiple distinct countries remain ambiguous.
+static bool word_match(const char*text,const char*word){
+    for(const char*p=text;*p;p++){
+        if(p!=text&&alpha(p[-1]))continue;
+        const char*a=p,*b=word;while(*a&&*b&&lower(*a)==lower(*b)){++a;++b;}
+        if(!*b&&!alpha(*a))return true;
+    }return false;
+}
+static const char*location_country(const char*html,unsigned len){
+    if(!html||len>2*1024*1024)return 0;
+    const char*end=html+len,*table=html;static TableReader reader;static Row r;
+    while((table=seek_tag(table,end,"table"))<end){
+        const char*start=after_tag(table,end),*finish=seek_tag(start,end,"/table");if(finish==end)break;
+        reader.init(start,finish);
+        while(reader.next(r)){
+            if(!equals(r.cell[0],"Location")&&!equals(r.cell[0],"Country"))continue;
+            const char*chosen=0,*iso=0;
+            for(const Code&c:countries)if(word_match(r.cell[1],c.country)){
+                if(iso&&!equals(iso,c.iso))return 0;
+                if(!chosen){chosen=c.country;iso=c.iso;}
+            }
+            return chosen;
+        }
+        table=after_tag(finish,end);
+    }return 0;
+}
+static void parse_variants(const char*html,unsigned len,Entry*out,int&count,int cap){
+    const char*country=location_country(html,len);if(!country)return;
+    const char*end=html+len,*table=html;static TableReader reader;static Row r;
+    while((table=seek_tag(table,end,"table"))<end){
+        const char*start=after_tag(table,end),*finish=seek_tag(start,end,"/table");if(finish==end)break;
+        reader.init(start,finish);bool variants=false;
+        while(reader.next(r)){
+            if(equals(r.cell[0],"Variant")){variants=true;continue;}
+            if(variants&&station_id(r.cell[0])&&!find(out,count,r.cell[0]))set(out,count,cap,r.cell[0],country);
+        }table=after_tag(finish,end);
+    }
 }
 // Text fallback for platforms without graphical flags. No unsupported emoji.
 static void label(const char*country,bool compact,char*out,unsigned cap){

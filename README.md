@@ -1,4 +1,4 @@
-# Priyom for SDR++ — V2.4
+# Priyom for SDR++ — V2.5
 
 **Live numbers-station schedules, one-click tuning, UTC countdowns and automatic frequency switching — directly inside SDR++.**
 
@@ -37,7 +37,15 @@ Type filters into the search field in the sidebar or floating window. Separate c
 
 Single hours and ranges are matched against the **transmission start time**, not the current clock or the remaining countdown. A time range that crosses midnight (for example `23:30-01:00`) is supported.
 
-Country names come exclusively from Priyom's QTH metadata. If that information is unavailable, no country is invented; the matching table refreshes automatically when QTH information arrives. The English DLL uses English country names (for example `Poland`); the separate Polish DLL accepts Polish country names (for example `Polska`). Existing space-separated filtering remains available for simple station/mode/frequency searches.
+Country names come exclusively from Priyom's QTH metadata. If that information is unavailable, no country is invented; the matching table refreshes automatically when QTH information arrives. The single DLL supports English, Russian, Ukrainian, German, Spanish and Polish. The selected language determines localized QTH search and is saved in `priyom.ini`. Existing space-separated filtering remains available for simple station/mode/frequency searches.
+
+## V2.5 interface and QTH
+
+- One toolbar row: Refresh, Auto, UTC, LOCAL, language selector, Schedule, right-aligned opacity. Narrow sidebars can scroll the toolbar horizontally.
+- Local time is read from Windows; the schedule and search times remain UTC.
+- Windows UI language is the initial default (English fallback); one DLL switches languages at runtime. If the SDR++ font lacks Cyrillic or accented glyphs, readable ASCII transliteration is used instead.
+- QTH parser handles case-insensitive IDs, repeated country markers, merged cells, operator mappings, explicit digital variants and missing station detail pages. Unknown or ambiguous data is not guessed.
+- Cached station-country lookups and event filtering only when data, query, language or expiry changes.
 
 ## Interface
 
@@ -56,7 +64,7 @@ The table and floating window can be resized freely, with layout preferences sav
 
 1. Close SDR++.
 2. Back up any existing `modules/priyom.dll`.
-3. Download the English V2.4 ZIP and extract `priyom.dll` into the SDR++ `modules` directory, replacing the old version.
+3. Download the V2.5 ZIP and extract `priyom.dll` into the SDR++ `modules` directory, replacing the old version.
 4. Start SDR++ and enable/open **Priyom** from the module interface if necessary.
 5. The plugin automatically creates `priyom.ini` next to `sdrpp.exe` when settings are saved.
 
@@ -66,14 +74,14 @@ The table and floating window can be resized freely, with layout preferences sav
 
 Configuration is stored in **`priyom.ini` next to `sdrpp.exe`**, not scattered across multiple user-profile files. It contains window and table preferences, opacity and automatic-tuning settings.
 
-The plugin also stores individually armed transmissions under `[AutoTune]`. If no `priyom.ini` is present, V2.4 attempts to import previous settings once from `%LOCALAPPDATA%\SDRpp\Priyom\` and then uses the new file exclusively. For manual edits, close SDR++ first.
+The plugin also stores individually armed transmissions under `[AutoTune]`. If no `priyom.ini` is present, V2.5 attempts to import previous settings once from `%LOCALAPPDATA%\SDRpp\Priyom\` and then uses the new file exclusively. For manual edits, close SDR++ first.
 
 ## Build from source
 
 The release archive includes the Windows x64 DLL and the full plugin source. With Python 3 and LLVM (Clang and `lld-link`) available:
 
 ```powershell
-python source/build.py --lang en
+python source/build.py
 ```
 
 The resulting DLL is placed in `source/build_en/priyom.dll`. The source build depends on the SDR++ binary interface used by the supported build.

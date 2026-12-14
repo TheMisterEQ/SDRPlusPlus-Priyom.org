@@ -17,11 +17,12 @@ static bool build_station_url(const char* station, bool schedule, char* out, uns
     }
     if (!idlen) { out[0] = 0; return false; }
     const char* category = "digital/";
-    if (idlen >= 3 && (station[0]=='F' || station[0]=='P') && station[1]=='0' && station[2]=='3') {
+    char first=station[0];if(first>='a'&&first<='z')first-=32;
+    if (idlen >= 3 && (first=='F' || first=='P') && station[1]=='0' && station[2]=='3') {
         category = "operators/polish-11/digital-modes";
         idlen = 0; // F03 and P03 are part of the shared Polish 11 schedule.
     } else {
-        switch (station[0]) {
+        switch (first) {
             case 'E': category = "english/"; break;
             case 'G': category = "german/"; break;
             case 'S': category = "slavic/"; break;

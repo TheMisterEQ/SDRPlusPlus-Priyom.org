@@ -16,7 +16,7 @@ text=(root/'priyom.cpp').read_text()
 core=sorted(set(re.findall(r'CORE_ALIAS\("([^"]+)"\)',text)))
 imports={
  'sdrpp_core.dll':core,
- 'KERNEL32.dll':['GetSystemTimeAsFileTime','GetSystemTime','GetModuleHandleA','GetModuleFileNameA','GetProcAddress','GetEnvironmentVariableA','CreateDirectoryA','CreateFileA','ReadFile','WriteFile','CloseHandle','CreateThread','WaitForSingleObject','Sleep','AcquireSRWLockExclusive','ReleaseSRWLockExclusive','AcquireSRWLockShared','ReleaseSRWLockShared'],
+ 'KERNEL32.dll':['GetSystemTimeAsFileTime','GetSystemTime','GetLocalTime','GetUserDefaultUILanguage','GetModuleHandleA','GetModuleFileNameA','GetProcAddress','GetEnvironmentVariableA','CreateDirectoryA','CreateFileA','ReadFile','WriteFile','CloseHandle','CreateThread','WaitForSingleObject','Sleep','AcquireSRWLockExclusive','ReleaseSRWLockExclusive','AcquireSRWLockShared','ReleaseSRWLockShared'],
  'SHELL32.dll':['ShellExecuteA'],
  'api-ms-win-crt-string-l1-1-0.dll':['memcpy','memset'],
  'api-ms-win-crt-heap-l1-1-0.dll':['malloc','free'],

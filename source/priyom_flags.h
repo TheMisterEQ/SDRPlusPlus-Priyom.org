@@ -789,6 +789,11 @@ static const Rect shapes[]={
   {15,12,16,13,7},
   {16,11,24,13,1},
   {0,13,24,16,1},
+  {0,0,24,4,1},
+  {0,4,24,12,7},
+  {0,12,24,16,1},
+  {6,6,9,10,1},
+  {7,7,8,9,0},
 };
 static const Flag catalog[]={
   {"AT",0,3},
@@ -840,6 +845,7 @@ static const Flag catalog[]={
   {"UA",670,2},
   {"US",672,59},
   {"VN",731,28},
+  {"ES",759,5},
 };
 static bool equal(const char*a,const char*b){return a&&b&&a[0]==b[0]&&a[1]==b[1]&&!a[2]&&!b[2];}
 static const Flag*get(const char*iso){if(!iso)return 0;for(unsigned i=0;i<sizeof(catalog)/sizeof(catalog[0]);i++)if(equal(catalog[i].iso,iso))return &catalog[i];return 0;}

@@ -52,6 +52,11 @@ for code,colors in {
 }.items():
     add(code, vert(colors) if code in ('FR','IT','RO','BE','IE') else horiz(colors))
 
+def spain(im,d):
+    rect(d,(0,0,23,3),'r');rect(d,(0,4,23,11),'y');rect(d,(0,12,23,15),'r')
+    rect(d,(6,6,8,9),'r');rect(d,(7,7,7,8),'.')
+add('ES',spain)
+
 def czech(im,d):
     horiz('.r')(im,d);poly(d,[(0,0),(12,8),(0,15)],'b')
 add('CZ',czech)

@@ -8,12 +8,21 @@
 namespace priyom {
 static char filter_lower(char c){return c>='A'&&c<='Z'?(char)(c+'a'-'A'):c;}
 static bool filter_space(char c){return c==' '||c=='\t'||c=='\n'||c=='\r';}
+static unsigned filter_fold(const char*&p){
+    unsigned c=(unsigned char)*p++;
+    if(c>=0xc2&&c<=0xdf&&((unsigned char)*p&0xc0)==0x80)c=((c&31)<<6)|((unsigned char)*p++&63);
+    if(c>='A'&&c<='Z')return c+32;
+    if(c>=0x410&&c<=0x42f)return c+32;
+    if(c>=0x400&&c<=0x40f)return c+80;
+    if(c>=0xc0&&c<=0xde&&c!=0xd7)return c+32;
+    switch(c){case 0x104:return 0x105;case 0x106:return 0x107;case 0x118:return 0x119;case 0x141:return 0x142;case 0x143:return 0x144;case 0x15a:return 0x15b;case 0x179:return 0x17a;case 0x17b:return 0x17c;default:return c;}
+}
 static bool filter_contains(const char*text,const char*token){
     if(!text||!token||!*token)return false;
     for(const char*p=text;*p;p++){
         const char*a=p,*b=token;
-        while(*a&&*b&&filter_lower(*a)==filter_lower(*b)){a++;b++;}
-        if(!*b)return true;
+        bool same=true;while(*a&&*b){if(filter_fold(a)!=filter_fold(b)){same=false;break;}}
+        if(same&&!*b)return true;
     }
     return false;
 }
