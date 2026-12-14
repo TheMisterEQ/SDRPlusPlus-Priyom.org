@@ -1,4 +1,4 @@
-// Priyom SDR++ plugin v2.5.1 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
+// Priyom SDR++ plugin v2.5.2 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
 // Independent of Essential++; does not patch the SDR++ core or toolbar.
 // Priyom calendar protocol: https://github.com/priyom/calendar-web-viewer/blob/master/src/fetch-priyom.js
 // SPDX-License-Identifier: MIT
@@ -45,6 +45,7 @@ DLLIMPORT void ui_SetNextWindowSize(const ImVec2&,int) CORE_ALIAS("?SetNextWindo
 DLLIMPORT ImVec2 ui_GetContentRegionAvail() CORE_ALIAS("?GetContentRegionAvail@ImGui@@YA?AUImVec2@@XZ");
 DLLIMPORT ImVec2 ui_GetWindowPos() CORE_ALIAS("?GetWindowPos@ImGui@@YA?AUImVec2@@XZ");
 DLLIMPORT ImVec2 ui_GetWindowSize() CORE_ALIAS("?GetWindowSize@ImGui@@YA?AUImVec2@@XZ");
+DLLIMPORT void ui_SetNextWindowSizeConstraints(const ImVec2&,const ImVec2&,void*,void*) CORE_ALIAS("?SetNextWindowSizeConstraints@ImGui@@YAXAEBUImVec2@@0P6AXPEAUImGuiSizeCallbackData@@@ZPEAX@Z");
 DLLIMPORT bool ui_Button(const char*,const ImVec2&) CORE_ALIAS("?Button@ImGui@@YA_NPEBDAEBUImVec2@@@Z");
 DLLIMPORT bool ui_Checkbox(const char*,bool*) CORE_ALIAS("?Checkbox@ImGui@@YA_NPEBDPEA_N@Z");
 DLLIMPORT bool ui_Selectable(const char*,bool,int,const ImVec2&) CORE_ALIAS("?Selectable@ImGui@@YA_NPEBD_NHAEBUImVec2@@@Z");
@@ -216,6 +217,8 @@ static bool g_floating_size_observed=false,g_floating_size_dirty=false;
 // Apply the saved/default width once with ImGuiCond_Always to override old
 // imgui.ini layouts. Subsequent frames permit user resizing as normal.
 static bool g_apply_floating_size_first_frame=true;
+// Initial estimate for the first frame; replaced by measured toolbar geometry.
+static float g_toolbar_min_width=726.0f;
 
 // Both panels share one UTC clock cache, formatted at most once per second.
 static priyom::i64 g_utc_clock_second=-1;
@@ -509,8 +512,7 @@ static void load_floating_size(){
     g_floating_size=ImVec2((float)decoded[0],(float)decoded[1]);
 }
 static void track_floating_size(ImVec2 measured,bool is_open){
-    // Use the host ImGui minimum only. Save actual geometry independently of
-    // column sizes: a narrow window scrolls rather than destroying widths.
+    // Save actual geometry independently of manually chosen column widths.
     if(!is_open||measured.x<=0.0f||measured.y<=0.0f)return;
     const bool changed=measured.x>g_floating_size.x+0.75f||measured.x<g_floating_size.x-0.75f||
                        measured.y>g_floating_size.y+0.75f||measured.y<g_floating_size.y-0.75f;
@@ -536,7 +538,8 @@ static void track_column_widths(bool floating){
                 float width=g_fn_column_width(j);
                 // TableGetColumnWidth reports the inner content width;
                 // persisted values represent the full visible column width.
-                if(width>=20.0f)g_column_widths[view][j]=width+8.0f;
+                // QTH is the elastic column; never persist its automatic expansion.
+                if(j!=2&&width>=20.0f)g_column_widths[view][j]=width+8.0f;
             }
             g_column_dirty=true;
         }
@@ -561,7 +564,7 @@ static bool armed(const priyom::Key&k){for(int i=0;i<g_armed_count;i++)if(priyom
 static void save_ini(){
     if(!g_ini_path[0])return;
     char*buf=g_settings_write_buf;buf[0]=0;
-    append(buf,60000,"; SDR++ Priyom V2.5.1 - all plugin settings in one file\r\n");
+    append(buf,60000,"; SDR++ Priyom V2.5.2 - all plugin settings in one file\r\n");
     append(buf,60000,"[Window]\r\nwidth=");
     append_int(buf,60000,(unsigned)(g_floating_size.x+0.5f));
     append(buf,60000,"\r\nheight=");
@@ -997,10 +1000,9 @@ static void language_selector(){
 static void toolbar(bool floating,priyom::i64 now){
     ui_PushID(floating?8251:8252);
     check_font();
-    // In a narrow sidebar the entire single-line toolbar scrolls horizontally.
-    // A wide floating window uses the normal content area.
-    float minimum=floating?810.0f:925.0f;
-    bool child=g_fn_begin_child&&g_fn_end_child&&ui_GetContentRegionAvail().x<minimum;
+    // Floating toolbar always stays in one row. Only the narrow sidebar scrolls.
+    const float minimum=925.0f;
+    bool child=!floating&&g_fn_begin_child&&g_fn_end_child&&ui_GetContentRegionAvail().x<minimum;
     if(child)g_fn_begin_child("##toolbar_scroll",ImVec2(0,43),false,(1<<11));
     if(!floating){
         if(ui_Button(g_float_open?PRIYOM_HIDE_WINDOW:PRIYOM_SHOW_WINDOW,ImVec2()))g_float_open=!g_float_open;
@@ -1023,7 +1025,13 @@ static void toolbar(bool floating,priyom::i64 now){
     ui_SameLine(0,7);
     if(g_fn_get_cursor_x&&g_fn_set_cursor_x){
         float x=g_fn_get_cursor_x(),right=x+ui_GetContentRegionAvail().x;
-        float target=right-105.0f;
+        // Measure the actual end of the last translated button plus slider and
+        // right padding. Uses host font, scale and spacing rather than 850px.
+        if(floating){float padding=ui_GetWindowSize().x-right;if(padding<0)padding=0;
+            const float need=x+100.0f+padding+4.0f;
+            g_toolbar_min_width=(float)(unsigned)(need+0.999f);
+        }
+        float target=right-100.0f;
         // In the scrolling toolbar do not insert a synthetic blank gap.
         if(child)target=x;
         if(target>x)g_fn_set_cursor_x(target);
@@ -1069,44 +1077,29 @@ static void draw_panel(bool floating){
     const int*rows=g_ui_rows;
     const priyom::Event*snap=g_ui_snapshot;
     ImVec2 avail=ui_GetContentRegionAvail();
-    // Six fixed-width, independently resizable columns.  In ImGui 1.87
-    // NoHostExtendX (1<<16) makes the TABLE end after the last column,
-    // instead of painting a phantom blank stripe after Auto.  WidthFixed
-    // (1<<2) for every column avoids StretchSame redistributing space and
-    // squeezing UTC. The user can resize each separator as before.
-    // Flags: Resizable(0), NoSavedSettings(4), RowBg(6), Borders(7-10),
-    // SizingFixedFit(13), NoHostExtendX(16), ScrollY(26).
+    // Dear ImGui v1.87 flags (not a later version's enum layout).
+    constexpr int ScrollX=1<<24,ScrollY=1<<25,WidthFixed=1<<4,WidthStretch=1<<3;
+    constexpr int SizingFixedFit=1<<13;
     const int base_flags=(1<<0)|(g_fn_column_width?(1<<4):0)|(1<<6)|
-                    (1<<7)|(1<<8)|(1<<9)|(1<<10)|(1<<13)|(1<<16)|(1<<26);
+                         (1<<7)|(1<<8)|(1<<9)|(1<<10)|SizingFixedFit|ScrollY;
     float table_height=floating?avail.y-3.0f:320.0f;
     if(floating&&(table_height<8.0f||avail.x<8.0f))return;
     const int view=floating?1:0;
-    // DO NOT center the table or shift its cursor X. ImGui already places
-    // it 10px inside the window at 100% SDR++ scale. The ScrollY table's
-    // own viewport is ~9px wider than its painted six-column grid; this
-    // extra space must be allowed to extend into the right window padding,
-    // not counted as a seventh column or as a visual right margin.
-    // For a floating window with exact minimum width, avoid clamping
-    // outer_width to the slightly smaller content-region width: clamping
-    // would cut off Auto to make room for the invisible scroll gutter.
-    // A fixed BeginTable width was the actual resize blocker: the frame
-    // grew but the table viewport remained hard-coded to 531px.
-    // Keep 10px window margins: visible grid = outer_width - 9px gutter.
+    // Exactly six columns. QTH consumes spare width instead of leaving a
+    // seventh-looking blank strip after Auto. Other columns remain fixed.
+    // If manually enlarged columns don't fit, preserve them with ScrollX.
     const float natural_outer=table_required_outer_width(view);
-    float window_outer=floating?ui_GetWindowSize().x-11.0f:avail.x;
-    if(window_outer<8.0f)window_outer=8.0f;
-    const int flags=base_flags|((window_outer<natural_outer-0.5f)?(1<<25):0); // ScrollX only if smaller than table
-    // No stretching of a specific column on every frame: resize logic is
-    // handled once when the floating window size actually changes.
-    const float actual_width=floating?(natural_outer<window_outer?natural_outer:window_outer)
-                                     :(natural_outer<avail.x?natural_outer:avail.x);
-    if(ui_BeginTable(floating?"##priyom_float_table_margin10":"##priyom_side_table_margin10",6,flags,ImVec2(actual_width,table_height),0)){
-        ui_TableSetupColumn(PRIYOM_HEADER_STATION,1<<2,content_width_from_visible(g_column_widths[view][0]),0);
-        ui_TableSetupColumn(PRIYOM_HEADER_FREQ,1<<2,content_width_from_visible(g_column_widths[view][1]),0);
-        ui_TableSetupColumn("QTH",1<<2,content_width_from_visible(g_column_widths[view][2]),0);
-        ui_TableSetupColumn("UTC",1<<2,content_width_from_visible(g_column_widths[view][3]),0);
-        ui_TableSetupColumn(PRIYOM_HEADER_COUNTDOWN,1<<2,content_width_from_visible(g_column_widths[view][4]),0);
-        ui_TableSetupColumn("Auto",1<<2,content_width_from_visible(g_column_widths[view][5]),0);
+    const float actual_width=avail.x>8.0f?avail.x:8.0f;
+    const bool overflow=natural_outer>actual_width+0.5f;
+    const int flags=base_flags|(overflow?ScrollX:0);
+    const float inner_width=overflow?natural_outer-16.0f:0.0f;
+    if(ui_BeginTable(floating?"##priyom_float_table_v252":"##priyom_side_table_v252",6,flags,ImVec2(actual_width,table_height),inner_width)){
+        ui_TableSetupColumn(PRIYOM_HEADER_STATION,WidthFixed,content_width_from_visible(g_column_widths[view][0]),0);
+        ui_TableSetupColumn(PRIYOM_HEADER_FREQ,WidthFixed,content_width_from_visible(g_column_widths[view][1]),0);
+        ui_TableSetupColumn("QTH",WidthStretch,1.0f,0);
+        ui_TableSetupColumn("UTC",WidthFixed,content_width_from_visible(g_column_widths[view][3]),0);
+        ui_TableSetupColumn(PRIYOM_HEADER_COUNTDOWN,WidthFixed,content_width_from_visible(g_column_widths[view][4]),0);
+        ui_TableSetupColumn("Auto",WidthFixed,content_width_from_visible(g_column_widths[view][5]),0);
         ui_TableHeadersRow();
         track_column_widths(floating);
         // Dear ImGui clipper renders only rows visible in the table viewport.
@@ -1154,9 +1147,10 @@ static void window_frame(void*,ContextHook*){
     restore_overlay_mouse(true);
     if(!g_supported||!g_enabled||!g_float_open){g_floating_rect[2]=g_floating_rect[3]=0;return;}
     ui_SetNextWindowPos(ImVec2(300,180),2,ImVec2());
-    // No plugin-imposed size constraints. ImGui retains its native safety minimum.
+    // The toolbar determines minimum width, independently of table and height.
     ui_SetNextWindowSize(g_floating_size,g_apply_floating_size_first_frame?1:2);
     g_apply_floating_size_first_frame=false;
+    ui_SetNextWindowSizeConstraints(ImVec2(g_toolbar_min_width,0.0f),ImVec2(3.402823e38f,3.402823e38f),0,0);
     // ImGuiStyleVar_Alpha (0) affects EVERY element including title bar,
     // borders, text, widgets, table headers, rows and scrollbars.
     // Unlike SetNextWindowBgAlpha, this is not limited to the table/window bg.
@@ -1228,7 +1222,7 @@ void* operator new(usize,void*p) noexcept{return p;}
 void operator delete(void*) noexcept{}
 void operator delete(void*,usize) noexcept{}
 extern "C" {int _fltused=0;}
-EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,1,1};
+EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,2,1};
 EXPORT void _INIT_(){
     g_supported=supported_core();if(!g_supported)return;
     resolve_optional_imgui();

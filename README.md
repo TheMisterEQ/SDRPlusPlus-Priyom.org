@@ -1,4 +1,4 @@
-# Priyom for SDR++ — V2.5.1
+# Priyom for SDR++ — V2.5.2
 
 **Live numbers-station schedules, one-click tuning, UTC countdowns and automatic frequency switching — directly inside SDR++.**
 
@@ -58,7 +58,7 @@ Country names come exclusively from Priyom's QTH metadata. If that information i
 | Starts in | Live countdown until the broadcast |
 | Auto | Arm or disarm automatic tuning for that entry |
 
-The floating window has no plugin-imposed minimum width or height (only the native ImGui minimum). Narrow toolbars and tables scroll horizontally, and small window sizes are saved without altering individual column widths.
+The floating window minimum width is measured from the actual single-row toolbar, including translated controls and the opacity slider. Height is freely resizable subject to ImGui's native minimum. The QTH column fills spare table width so there is no blank column after Auto. Oversized tables and narrow sidebars scroll horizontally.
 
 ## Installation
 
