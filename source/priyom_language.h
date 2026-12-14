@@ -52,8 +52,8 @@ static constexpr PriyomText priyom_window_title={{"Priyom - UTC schedule","Priyo
 #define PRIYOM_WINDOW_TITLE (priyom_text(priyom_window_title))
 static constexpr PriyomText priyom_tooltip_opacity={{"Window opacity","Прозрачность окна","Прозорість вікна","Fensterdeckkraft","Opacidad de ventana","Przezroczystość okna"},{"Window opacity","Prozrachnost okna","Prozorist vikna","Fensterdeckkraft","Opacidad de ventana","Przezroczystosc okna"}};
 #define PRIYOM_TOOLTIP_OPACITY (priyom_text(priyom_tooltip_opacity))
-static constexpr PriyomText priyom_language={{"Language","Язык","Мова","Sprache","Idioma","Język"},{"Language","Yazyk","Mova","Sprache","Idioma","Jezyk"}};
-#define PRIYOM_LANGUAGE (priyom_text(priyom_language))
+static constexpr PriyomText priyom_language_label={{"Language","Язык","Мова","Sprache","Idioma","Język"},{"Language","Yazyk","Mova","Sprache","Idioma","Jezyk"}};
+#define PRIYOM_LANGUAGE (priyom_text(priyom_language_label))
 static constexpr PriyomText priyom_scan={{"Search","Поиск","Пошук","Suche","Buscar","Szukaj"},{"Search","Poisk","Poshuk","Suche","Buscar","Szukaj"}};
 #define PRIYOM_SCAN (priyom_text(priyom_scan))
 static constexpr PriyomText priyom_local_time={{"Local system time","Местное системное время","Місцевий системний час","Lokale Systemzeit","Hora local del sistema","Czas lokalny systemu"},{"Local system time","Mestnoe sistemnoe vremya","Mistseviy sistemniy chas","Lokale Systemzeit","Hora local del sistema","Czas lokalny systemu"}};
