@@ -1,4 +1,4 @@
-// Priyom SDR++ plugin v2.5.2 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
+// Priyom SDR++ plugin v2.5.3 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
 // Independent of Essential++; does not patch the SDR++ core or toolbar.
 // Priyom calendar protocol: https://github.com/priyom/calendar-web-viewer/blob/master/src/fetch-priyom.js
 // SPDX-License-Identifier: MIT
@@ -62,7 +62,7 @@ DLLIMPORT bool ui_TableNextColumn() CORE_ALIAS("?TableNextColumn@ImGui@@YA_NXZ")
 // V2.3 added five optional ImGui imports. Importing any unavailable export
 // in the PE import table prevents Windows LoadLibrary from loading Priyom at all
 // (error 127) even if the feature isn't used. Resolve these at runtime instead.
-using FnTableColumnWidth = float(*)(int);
+using FnTableHeader = void(*)(const char*);
 using FnCursorScreenPos = ImVec2(*)();
 using FnWindowDrawList = ImDrawList*(*)();
 using FnDummy = void(*)(const ImVec2&);
@@ -71,7 +71,7 @@ using FnGetCursorPosX = float(*)();
 using FnSetCursorPosX = void(*)(float);
 static FnGetCursorPosX g_fn_get_cursor_x=nullptr;
 static FnSetCursorPosX g_fn_set_cursor_x=nullptr;
-static FnTableColumnWidth g_fn_column_width=nullptr;
+static FnTableHeader g_fn_table_header=nullptr;
 static FnCursorScreenPos g_fn_cursor_pos=nullptr;
 static FnWindowDrawList g_fn_draw_list=nullptr;
 static FnDummy g_fn_dummy=nullptr;
@@ -170,6 +170,7 @@ DLLIMPORT int __stdcall WinHttpCloseHandle(void*);
 #include "priyom_qth.h"
 #include "priyom_flags.h"
 #include "priyom_language.h"
+#include "priyom_table_layout.h"
 struct ImVec4 {float x,y,z,w;};
 static bool g_enabled=true,g_supported=false,g_menu_bound=false,g_float_open=false;
 static char g_station_filter[96]={0};
@@ -198,14 +199,9 @@ static char g_opacity_path[1024]={0};
 static char g_auto_global_path[1024]={0};
 static char g_column_width_path[1024]={0};
 static char g_floating_size_path[1024]={0};
-// Independent weight presets for sidebar (0) and floating window (1).
-// Every column has WidthStretch and can be resized by dragging its header border.
-// Full country names are preserved and the outer table ends at Auto.
-// These are initial widths; dragging all column dividers remains enabled.
-// Fixed *content* widths (ImGui adds its normal cell padding separately).
-// ImGui adds per-cell padding and borders to the requested content widths.
-static float g_column_widths[2][6]={{100,125,100,70,80,40},{100,125,100,70,80,40}};
-static float g_column_prev[2][6]={{0}};
+// Relative column weights, never pixel widths. Both views keep their own layout.
+static float g_column_weights[2][6]={{100,125,145,70,80,40},{100,125,145,70,80,40}};
+static priyom::table_layout::Capture g_column_capture[2]={};
 static bool g_column_dirty=false;
 // Remember the floating window size across SDR++ restarts. The persisted
 // geometry is independent of the ImGui window title and of the PL/EN build.
@@ -343,7 +339,7 @@ static bool supported_core(){
 static void resolve_optional_imgui(){
     void*core=GetModuleHandleA("sdrpp_core.dll");
     if(!core)return;
-    g_fn_column_width=(FnTableColumnWidth)GetProcAddress(core,"?TableGetColumnWidth@ImGui@@YAMH@Z");
+    g_fn_table_header=(FnTableHeader)GetProcAddress(core,"?TableHeader@ImGui@@YAXPEBD@Z");
     g_fn_get_cursor_x=(FnGetCursorPosX)GetProcAddress(core,"?GetCursorPosX@ImGui@@YAMXZ");
     g_fn_set_cursor_x=(FnSetCursorPosX)GetProcAddress(core,"?SetCursorPosX@ImGui@@YAXM@Z");
     g_fn_cursor_pos=(FnCursorScreenPos)GetProcAddress(core,"?GetCursorScreenPos@ImGui@@YA?AUImVec2@@XZ");
@@ -457,32 +453,6 @@ static void load_global_auto(){
     char value[4]={0};u32 got=0;bool ok=ReadFile(h,value,sizeof(value),&got,0)!=0;CloseHandle(h);
     if(ok&&got>0&&(value[0]=='0'||value[0]=='1'))g_auto_global=value[0]=='1';
 }
-// Persist widths for each view. The table uses NoHostExtendX to avoid
-// drawing empty row backgrounds to the window edge. A new settings filename
-// resets only the badly stretched compact layout from earlier builds.
-static void save_column_widths(){save_ini();}
-static void load_column_widths(){
-    if(!g_column_width_path[0])return;
-    void*h=CreateFileA(g_column_width_path,0x80000000,1,0,3,0x80,0);
-    if((usize)h==(usize)-1)return;
-    char content[240]={0};u32 got=0;
-    bool ok=ReadFile(h,content,sizeof(content)-1,&got,0)!=0;CloseHandle(h);
-    if(!ok||!got)return;
-    content[got]=0;const char*p=content;
-    float decoded[2][6];
-    for(int view=0;view<2;view++)for(int col=0;col<6;col++){
-        while(*p==' '||*p=='\r'||*p=='\n')++p;
-        if(*p<'0'||*p>'9')return;
-        unsigned n=0;
-        while(*p>='0'&&*p<='9'){
-            unsigned digit=(unsigned)(*p++-'0');
-            if(n>(0xffffffffu-digit)/10u)return;
-            n=n*10u+digit;
-        }
-        if(n<20)return;decoded[view][col]=(float)n;
-    }
-    for(int view=0;view<2;view++)for(int col=0;col<6;col++)g_column_widths[view][col]=decoded[view][col];
-}
 // Window size: plain text two numbers, both validated on read. Writes are
 // deferred until the mouse is released (or SDR++ shuts down) to avoid writing
 // on every frame while dragging the bottom-right window resize grip.
@@ -521,31 +491,12 @@ static void track_floating_size(ImVec2 measured,bool is_open){
     if(changed){g_floating_size=measured;g_floating_size_dirty=true;}
     if((g_floating_size_dirty||g_column_dirty)&&!ui_IsMouseDown(0))save_ini();
 }
-static void track_column_widths(bool floating){
-    // When missing, let Dear ImGui persist resizes through its own table
-    // settings; do not invoke an unavailable sdrpp_core.dll export.
-    if(!g_fn_column_width)return;
-    int view=floating?1:0;
-    bool mouse_down=ui_IsMouseDown(0);
-    for(int col=0;col<6;col++){
-        float current=g_fn_column_width(col);
-        if(current<1.0f)continue;
-        float previous=g_column_prev[view][col];
-        if(mouse_down&&previous>0.0f&&(current>previous+0.8f||current<previous-0.8f)){
-            // Store widths of all six columns, not just QTH. Only an active drag
-            // persists changed ratios; window auto-scaling alone isn't saved.
-            for(int j=0;j<6;j++){
-                float width=g_fn_column_width(j);
-                // TableGetColumnWidth reports the inner content width;
-                // persisted values represent the full visible column width.
-                // QTH is the elastic column; never persist its automatic expansion.
-                if(j!=2&&width>=20.0f)g_column_widths[view][j]=width+8.0f;
-            }
-            g_column_dirty=true;
-        }
-        g_column_prev[view][col]=current;
-    }
-    if(g_column_dirty&&!mouse_down)save_column_widths();
+static void track_column_weights(int view,float viewport_width,const float measured[6]){
+    // ImGui owns the drag. Observe content widths after its layout is complete;
+    // never add padding, feed pixel widths back, or resize columns during a drag.
+    if(g_column_capture[view].observe(viewport_width,measured,ui_IsMouseDown(0),g_column_weights[view]))
+        g_column_dirty=true;
+    if(g_column_dirty&&!ui_IsMouseDown(0))save_ini();
 }
 static void paint_iso_flag(const char*iso){
     if(!priyom::flags::get(iso) || !optional_flag_drawing_available())return;
@@ -564,7 +515,7 @@ static bool armed(const priyom::Key&k){for(int i=0;i<g_armed_count;i++)if(priyom
 static void save_ini(){
     if(!g_ini_path[0])return;
     char*buf=g_settings_write_buf;buf[0]=0;
-    append(buf,60000,"; SDR++ Priyom V2.5.2 - all plugin settings in one file\r\n");
+    append(buf,60000,"; SDR++ Priyom V2.5.3 - all plugin settings in one file\r\n");
     append(buf,60000,"[Window]\r\nwidth=");
     append_int(buf,60000,(unsigned)(g_floating_size.x+0.5f));
     append(buf,60000,"\r\nheight=");
@@ -572,11 +523,11 @@ static void save_ini(){
     append(buf,60000,"\r\nopacity=");
     append_int(buf,60000,(unsigned)(g_opacity_percent+0.5f));
     append(buf,60000,"\r\nlanguage=");append(buf,60000,priyom_language_ids[priyom_language]);
-    append(buf,60000,"\r\n\r\n[Table]\r\nsidebar=");
+    append(buf,60000,"\r\n\r\n[Table]\r\nsidebar_weights_v253=");
     for(int view=0;view<2;view++){
-        if(view==1)append(buf,60000,"floating=");
+        if(view==1)append(buf,60000,"floating_weights_v253=");
         for(int col=0;col<6;col++){
-            append_int(buf,60000,(unsigned)(g_column_widths[view][col]+0.5f));
+            append_int(buf,60000,(unsigned)(g_column_weights[view][col]+0.5f));
             append(buf,60000,col==5?"\r\n":",");
         }
     }
@@ -628,7 +579,7 @@ static bool ini_six(const char*value,float out[6]){
     float tmp[6];const char*p=value;
     for(int i=0;i<6;i++){
         unsigned v=0;
-        if(!ini_number(p,v)||v<20||v>1000000)return false;
+        if(!ini_number(p,v)||v<1||v>10000)return false;
         tmp[i]=(float)v;
         if(i<5){if(*p++!=',')return false;}
     }
@@ -665,8 +616,8 @@ static bool load_ini(){
                     else if(seq(line,"height")&&n>0&&n<=1000000)g_floating_size.y=(float)n;
                     else if(seq(line,"opacity")&&n>=20&&n<=100)g_opacity_percent=(float)n;
                 }else if(section==2){
-                    if(seq(line,"sidebar"))ini_six(value,g_column_widths[0]);
-                    else if(seq(line,"floating"))ini_six(value,g_column_widths[1]);
+                    if(seq(line,"sidebar_weights_v253"))ini_six(value,g_column_weights[0]);
+                    else if(seq(line,"floating_weights_v253"))ini_six(value,g_column_weights[1]);
                 }else if(section==3){
                     if(seq(line,"global_auto")&&ini_number(end,n)&&!*end&&n<=1)g_auto_global=n!=0;
                     else if(seq(line,"event")&&g_armed_count<512){
@@ -1051,21 +1002,6 @@ static void station_search(bool floating){
         ++g_filter_revision;
     }
 }
-// Priyom widths (100,125,100,70,80,40) describe the total visible
-// column dimensions, NOT just the space available to text. Dear ImGui
-// TableSetupColumn expects an inner width and adds CellPaddingX (4px * 2)
-// on top. Compensating for it keeps Auto close to 40px, not ~49px.
-static float content_width_from_visible(float visible){
-    const float w=visible-8.0f;
-    return w>=20.0f?w:20.0f;
-}
-// The table needs just six visual column widths plus a scrollbar, not
-// six *additional* 12px padding allowances as in the older AUTO FIX.
-static float table_required_outer_width(int view){
-    float total=0.0f;
-    for(int i=0;i<6;i++)total+=g_column_widths[view][i];
-    return total+16.0f; // scrollbar on ScrollY table
-}
 static void draw_panel(bool floating){
     // Only controls and table. Both panels share the same opacity and schedule.
     priyom::i64 now=utc_now();
@@ -1077,40 +1013,39 @@ static void draw_panel(bool floating){
     const int*rows=g_ui_rows;
     const priyom::Event*snap=g_ui_snapshot;
     ImVec2 avail=ui_GetContentRegionAvail();
-    // Dear ImGui v1.87 flags (not a later version's enum layout).
-    constexpr int ScrollX=1<<24,ScrollY=1<<25,WidthFixed=1<<4,WidthStretch=1<<3;
-    constexpr int SizingFixedFit=1<<13;
-    const int base_flags=(1<<0)|(g_fn_column_width?(1<<4):0)|(1<<6)|
-                         (1<<7)|(1<<8)|(1<<9)|(1<<10)|SizingFixedFit|ScrollY;
+    // All six columns are stretch columns. ImGui transfers width between
+    // adjacent columns and never grows the table beyond its viewport.
+    // ScrollY only: horizontal scrolling is deliberately impossible.
     float table_height=floating?avail.y-3.0f:320.0f;
-    if(floating&&(table_height<8.0f||avail.x<8.0f))return;
+    if(table_height<8.0f||avail.x<8.0f)return;
     const int view=floating?1:0;
-    // Exactly six columns. QTH consumes spare width instead of leaving a
-    // seventh-looking blank strip after Auto. Other columns remain fixed.
-    // If manually enlarged columns don't fit, preserve them with ScrollX.
-    const float natural_outer=table_required_outer_width(view);
-    const float actual_width=avail.x>8.0f?avail.x:8.0f;
-    const bool overflow=natural_outer>actual_width+0.5f;
-    const int flags=base_flags|(overflow?ScrollX:0);
-    const float inner_width=overflow?natural_outer-16.0f:0.0f;
-    if(ui_BeginTable(floating?"##priyom_float_table_v252":"##priyom_side_table_v252",6,flags,ImVec2(actual_width,table_height),inner_width)){
-        ui_TableSetupColumn(PRIYOM_HEADER_STATION,WidthFixed,content_width_from_visible(g_column_widths[view][0]),0);
-        ui_TableSetupColumn(PRIYOM_HEADER_FREQ,WidthFixed,content_width_from_visible(g_column_widths[view][1]),0);
-        ui_TableSetupColumn("QTH",WidthStretch,1.0f,0);
-        ui_TableSetupColumn("UTC",WidthFixed,content_width_from_visible(g_column_widths[view][3]),0);
-        ui_TableSetupColumn(PRIYOM_HEADER_COUNTDOWN,WidthFixed,content_width_from_visible(g_column_widths[view][4]),0);
-        ui_TableSetupColumn("Auto",WidthFixed,content_width_from_visible(g_column_widths[view][5]),0);
-        ui_TableHeadersRow();
-        track_column_widths(floating);
+    using namespace priyom::table_layout;
+    if(ui_BeginTable(floating?"##priyom_float_table_v253":"##priyom_side_table_v253",6,flags,ImVec2(avail.x,table_height),0.0f)){
+        const char* headers[6]={PRIYOM_HEADER_STATION,PRIYOM_HEADER_FREQ,"QTH","UTC",PRIYOM_HEADER_COUNTDOWN,"Auto"};
+        for(int col=0;col<6;col++)ui_TableSetupColumn(headers[col],column_flags,g_column_weights[view][col],0);
+        float measured[6]={};
+        bool have_measurement=false;
+        if(g_fn_table_header){
+            ui_TableNextRow(1<<0,0.0f); // ImGuiTableRowFlags_Headers
+            for(int col=0;col<6;col++){
+                ui_TableNextColumn();
+                measured[col]=ui_GetContentRegionAvail().x;
+                ui_PushID(col);g_fn_table_header(headers[col]);ui_PopID();
+            }
+            have_measurement=true;
+        }else ui_TableHeadersRow();
         // Dear ImGui clipper renders only rows visible in the table viewport.
         // Previously up to 250 rows were built every frame, even during dragging.
         ImGuiListClipper clip={};ui_ClipperCtor(&clip);
         ui_ClipperBegin(&clip,row_count,-1.0f);
         while(ui_ClipperStep(&clip))for(int row=clip.DisplayStart;row<clip.DisplayEnd;row++){
             int i=rows[row];const priyom::Event&e=snap[i];
-            ui_PushID(i);ui_TableNextRow(0,0);
-            ui_TableNextColumn();if(ui_Selectable(e.station,false,0,ImVec2()))open_station(e.station);
-            ui_TableNextColumn();char f[64];event_freq(e,f,sizeof(f));
+            ui_PushID(i+100);ui_TableNextRow(0,0);
+            const bool measure=!have_measurement;
+            ui_TableNextColumn();if(measure)measured[0]=ui_GetContentRegionAvail().x;
+            if(ui_Selectable(e.station,false,0,ImVec2()))open_station(e.station);
+            ui_TableNextColumn();if(measure)measured[1]=ui_GetContentRegionAvail().x;
+            char f[64];event_freq(e,f,sizeof(f));
             if(!e.search){
                 // Unit "kHz" is already in the header, so never repeat it in
                 // each row. This also saves width for longer frequencies.
@@ -1119,24 +1054,28 @@ static void draw_panel(bool floating){
                 }
             }
             if(ui_Selectable(f,false,0,ImVec2())&&!e.search)tune(e);
-            ui_TableNextColumn();
+            ui_TableNextColumn();if(measure)measured[2]=ui_GetContentRegionAvail().x;
             const char*country=g_ui_event_qth[i];
             paint_qth_flag(country);
             // QTH ALWAYS displays full Priyom country name; never ISO abbreviations.
             ui_TextUnformatted(priyom_display_country(country),0);
             if(ui_IsItemHovered(0))ui_SetTooltip(country?PRIYOM_TOOLTIP_QTH:PRIYOM_TOOLTIP_QTH_MISSING,country?priyom_display_country(country):"");
-            ui_TableNextColumn();char t[48];event_clock(e,now,t,sizeof(t));
+            ui_TableNextColumn();if(measure)measured[3]=ui_GetContentRegionAvail().x;
+            char t[48];event_clock(e,now,t,sizeof(t));
             if(ui_Selectable(t,false,0,ImVec2()))open_station_schedule(e.station);
             if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_SCHEDULE,e.station);
-            ui_TableNextColumn();ui_TextUnformatted(g_ui_countdowns[row],0);
+            ui_TableNextColumn();if(measure)measured[4]=ui_GetContentRegionAvail().x;
+            ui_TextUnformatted(g_ui_countdowns[row],0);
             if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_COUNTDOWN);
-            ui_TableNextColumn();priyom::Key k=priyom::key_of(e);
+            ui_TableNextColumn();if(measure)measured[5]=ui_GetContentRegionAvail().x;
+            priyom::Key k=priyom::key_of(e);
             bool checked=armed(k);
             if(e.search||mode_for(e.mode)<0)ui_TextUnformatted("-",0);
             else if(ui_Checkbox("##armed",&checked))set_armed(k,checked);
-            ui_PopID();
+            have_measurement=true;ui_PopID();
         }
         ui_ClipperDtor(&clip);
+        if(have_measurement)track_column_weights(view,avail.x,measured);
         ui_EndTable();
     }
 }
@@ -1222,14 +1161,14 @@ void* operator new(usize,void*p) noexcept{return p;}
 void operator delete(void*) noexcept{}
 void operator delete(void*,usize) noexcept{}
 extern "C" {int _fltused=0;}
-EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,2,1};
+EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,3,1};
 EXPORT void _INIT_(){
     g_supported=supported_core();if(!g_supported)return;
     resolve_optional_imgui();
     priyom_language=priyom_system_language(GetUserDefaultUILanguage());
     build_settings_path();
     if(!load_ini()){
-        load_settings();load_opacity();load_global_auto();load_column_widths();load_floating_size();
+        load_settings();load_opacity();load_global_auto();load_floating_size();
         save_ini(); // one-time migration from historical LOCALAPPDATA text files
     }
     // Register the sidebar at module initialization, even if SDR++ has not

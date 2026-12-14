@@ -1,4 +1,4 @@
-# Priyom for SDR++ — V2.5.2
+# Priyom for SDR++ — V2.5.3
 
 **Live numbers-station schedules, one-click tuning, UTC countdowns and automatic frequency switching — directly inside SDR++.**
 
@@ -58,7 +58,7 @@ Country names come exclusively from Priyom's QTH metadata. If that information i
 | Starts in | Live countdown until the broadcast |
 | Auto | Arm or disarm automatic tuning for that entry |
 
-The floating window minimum width is measured from the actual single-row toolbar, including translated controls and the opacity slider. Height is freely resizable subject to ImGui's native minimum. The QTH column fills spare table width so there is no blank column after Auto. Oversized tables and narrow sidebars scroll horizontally.
+The floating window minimum width is measured from the actual single-row toolbar, including translated controls and the opacity slider. Height is freely resizable subject to ImGui's native minimum. All six table columns share the viewport using relative stretch weights; Auto always ends the grid and the table never scrolls horizontally. Dragging a divider redistributes width with its adjacent column. Old pixel-width settings are reset once; the new ratios are stored in priyom.ini. Only a narrow sidebar toolbar may scroll horizontally.
 
 ## Installation
 
