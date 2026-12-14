@@ -1,4 +1,4 @@
-// Priyom SDR++ plugin v2.5 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
+// Priyom SDR++ plugin v2.5.1 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
 // Independent of Essential++; does not patch the SDR++ core or toolbar.
 // Priyom calendar protocol: https://github.com/priyom/calendar-web-viewer/blob/master/src/fetch-priyom.js
 // SPDX-License-Identifier: MIT
@@ -45,7 +45,6 @@ DLLIMPORT void ui_SetNextWindowSize(const ImVec2&,int) CORE_ALIAS("?SetNextWindo
 DLLIMPORT ImVec2 ui_GetContentRegionAvail() CORE_ALIAS("?GetContentRegionAvail@ImGui@@YA?AUImVec2@@XZ");
 DLLIMPORT ImVec2 ui_GetWindowPos() CORE_ALIAS("?GetWindowPos@ImGui@@YA?AUImVec2@@XZ");
 DLLIMPORT ImVec2 ui_GetWindowSize() CORE_ALIAS("?GetWindowSize@ImGui@@YA?AUImVec2@@XZ");
-DLLIMPORT void ui_SetNextWindowSizeConstraints(const ImVec2&,const ImVec2&,void*,void*) CORE_ALIAS("?SetNextWindowSizeConstraints@ImGui@@YAXAEBUImVec2@@0P6AXPEAUImGuiSizeCallbackData@@@ZPEAX@Z");
 DLLIMPORT bool ui_Button(const char*,const ImVec2&) CORE_ALIAS("?Button@ImGui@@YA_NPEBDAEBUImVec2@@@Z");
 DLLIMPORT bool ui_Checkbox(const char*,bool*) CORE_ALIAS("?Checkbox@ImGui@@YA_NPEBDPEA_N@Z");
 DLLIMPORT bool ui_Selectable(const char*,bool,int,const ImVec2&) CORE_ALIAS("?Selectable@ImGui@@YA_NPEBD_NHAEBUImVec2@@@Z");
@@ -504,43 +503,21 @@ static void load_floating_size(){
         }
     }
     while(*p==' '||*p=='\r'||*p=='\n'||*p=='\t')++p;
-    if(*p||decoded[0]<410u||decoded[1]<175u)return;
+    if(*p||!decoded[0]||!decoded[1]||decoded[0]>1000000u||decoded[1]>1000000u)return;
     // Independent v23_margin10 profile: saved user dimensions from this
     // edition are restored, earlier broken window widths are not reused.
     g_floating_size=ImVec2((float)decoded[0],(float)decoded[1]);
 }
 static void track_floating_size(ImVec2 measured,bool is_open){
-    if(measured.x<410.0f||measured.y<175.0f)return;
-    if(!g_floating_size_observed){
-        g_floating_size_observed=true;
-        g_last_floating_size=measured;
-        // A saved window can be wider than its saved columns (older builds).
-        // Give the difference to QTH ONCE, not on every frame. Otherwise
-        // users could never manually shrink this column: each shrink would
-        // be immediately undone by an equal auto-expansion.
-        float painted=7.0f;
-        for(int c=0;c<6;c++)painted+=g_column_widths[1][c];
-        float missing=measured.x-20.0f-painted;
-        if(missing>0.75f){g_column_widths[1][2]+=missing;g_column_dirty=true;}
-        return;
-    }
-    float dx=measured.x-g_last_floating_size.x;
-    float dy=measured.y-g_last_floating_size.y;
-    if(dx>0.75f||dx<-0.75f||dy>0.75f||dy<-0.75f){
-        g_floating_size=measured;
-        g_floating_size_dirty=true;
-        if(dx>0.75f||dx<-0.75f){
-            // Window resize grows/shrinks visible QTH by exactly the drag.
-            // All user-edited column widths remain independently changeable.
-            const float target=g_column_widths[1][2]+dx;
-            const float bounded=(target<28.0f?28.0f:target);
-            if(bounded!=g_column_widths[1][2]){
-                g_column_widths[1][2]=bounded;g_column_dirty=true;
-            }
-        }
-    }
+    // Use the host ImGui minimum only. Save actual geometry independently of
+    // column sizes: a narrow window scrolls rather than destroying widths.
+    if(!is_open||measured.x<=0.0f||measured.y<=0.0f)return;
+    const bool changed=measured.x>g_floating_size.x+0.75f||measured.x<g_floating_size.x-0.75f||
+                       measured.y>g_floating_size.y+0.75f||measured.y<g_floating_size.y-0.75f;
+    g_floating_size_observed=true;
     g_last_floating_size=measured;
-    if((g_floating_size_dirty||g_column_dirty)&&(!ui_IsMouseDown(0)||!is_open))save_ini();
+    if(changed){g_floating_size=measured;g_floating_size_dirty=true;}
+    if((g_floating_size_dirty||g_column_dirty)&&!ui_IsMouseDown(0))save_ini();
 }
 static void track_column_widths(bool floating){
     // When missing, let Dear ImGui persist resizes through its own table
@@ -584,7 +561,7 @@ static bool armed(const priyom::Key&k){for(int i=0;i<g_armed_count;i++)if(priyom
 static void save_ini(){
     if(!g_ini_path[0])return;
     char*buf=g_settings_write_buf;buf[0]=0;
-    append(buf,60000,"; SDR++ Priyom V2.5 - all plugin settings in one file\r\n");
+    append(buf,60000,"; SDR++ Priyom V2.5.1 - all plugin settings in one file\r\n");
     append(buf,60000,"[Window]\r\nwidth=");
     append_int(buf,60000,(unsigned)(g_floating_size.x+0.5f));
     append(buf,60000,"\r\nheight=");
@@ -681,8 +658,8 @@ static bool load_ini(){
                 unsigned n=0;const char*end=value;
                 if(section==1&&seq(line,"language")){int lang=priyom_language_index(value);if(lang>=0)priyom_language=lang;}
                 else if(section==1&&ini_number(end,n)&&!*end){
-                    if(seq(line,"width")&&n>=180&&n<=1000000)g_floating_size.x=(float)n;
-                    else if(seq(line,"height")&&n>=120&&n<=1000000)g_floating_size.y=(float)n;
+                    if(seq(line,"width")&&n>0&&n<=1000000)g_floating_size.x=(float)n;
+                    else if(seq(line,"height")&&n>0&&n<=1000000)g_floating_size.y=(float)n;
                     else if(seq(line,"opacity")&&n>=20&&n<=100)g_opacity_percent=(float)n;
                 }else if(section==2){
                     if(seq(line,"sidebar"))ini_six(value,g_column_widths[0]);
@@ -1047,7 +1024,8 @@ static void toolbar(bool floating,priyom::i64 now){
     if(g_fn_get_cursor_x&&g_fn_set_cursor_x){
         float x=g_fn_get_cursor_x(),right=x+ui_GetContentRegionAvail().x;
         float target=right-105.0f;
-        if(child&&target<minimum-113.0f)target=minimum-113.0f;
+        // In the scrolling toolbar do not insert a synthetic blank gap.
+        if(child)target=x;
         if(target>x)g_fn_set_cursor_x(target);
     }
     ui_SetNextItemWidth(100.0f);
@@ -1080,15 +1058,11 @@ static float table_required_outer_width(int view){
     for(int i=0;i<6;i++)total+=g_column_widths[view][i];
     return total+16.0f; // scrollbar on ScrollY table
 }
-static float floating_minimum_width(){
-    // Default width remains 542px. The user may resize freely, even below
-    // the default table size (then ScrollX becomes available).
-    return 850.0f;
-}
 static void draw_panel(bool floating){
     // Only controls and table. Both panels share the same opacity and schedule.
     priyom::i64 now=utc_now();
     toolbar(floating,now);
+    if(floating&&ui_GetContentRegionAvail().y<24.0f)return;
     station_search(floating);
     update_ui_cache(now);
     int row_count=g_ui_row_count;
@@ -1105,7 +1079,7 @@ static void draw_panel(bool floating){
     const int base_flags=(1<<0)|(g_fn_column_width?(1<<4):0)|(1<<6)|
                     (1<<7)|(1<<8)|(1<<9)|(1<<10)|(1<<13)|(1<<16)|(1<<26);
     float table_height=floating?avail.y-3.0f:320.0f;
-    if(table_height<90)table_height=90;
+    if(floating&&(table_height<8.0f||avail.x<8.0f))return;
     const int view=floating?1:0;
     // DO NOT center the table or shift its cursor X. ImGui already places
     // it 10px inside the window at 100% SDR++ scale. The ScrollY table's
@@ -1120,7 +1094,7 @@ static void draw_panel(bool floating){
     // Keep 10px window margins: visible grid = outer_width - 9px gutter.
     const float natural_outer=table_required_outer_width(view);
     float window_outer=floating?ui_GetWindowSize().x-11.0f:avail.x;
-    if(window_outer<80.0f)window_outer=80.0f;
+    if(window_outer<8.0f)window_outer=8.0f;
     const int flags=base_flags|((window_outer<natural_outer-0.5f)?(1<<25):0); // ScrollX only if smaller than table
     // No stretching of a specific column on every frame: resize logic is
     // handled once when the floating window size actually changes.
@@ -1180,17 +1154,9 @@ static void window_frame(void*,ContextHook*){
     restore_overlay_mouse(true);
     if(!g_supported||!g_enabled||!g_float_open){g_floating_rect[2]=g_floating_rect[3]=0;return;}
     ui_SetNextWindowPos(ImVec2(300,180),2,ImVec2());
-    const float min_width=floating_minimum_width();
-    // Minimum width is based on the six actually painted columns plus
-    // 10px per side; no invisible scrollbar strip is counted as a margin.
-    // User-chosen larger sizes remain savable in this new geometry profile.
-    if(g_floating_size.x<min_width){
-        g_floating_size.x=min_width;
-        g_floating_size_dirty=true;
-    }
+    // No plugin-imposed size constraints. ImGui retains its native safety minimum.
     ui_SetNextWindowSize(g_floating_size,g_apply_floating_size_first_frame?1:2);
     g_apply_floating_size_first_frame=false;
-    ui_SetNextWindowSizeConstraints(ImVec2(min_width,175),ImVec2(3.402823e38f,3.402823e38f),0,0);
     // ImGuiStyleVar_Alpha (0) affects EVERY element including title bar,
     // borders, text, widgets, table headers, rows and scrollbars.
     // Unlike SetNextWindowBgAlpha, this is not limited to the table/window bg.
@@ -1262,7 +1228,7 @@ void* operator new(usize,void*p) noexcept{return p;}
 void operator delete(void*) noexcept{}
 void operator delete(void*,usize) noexcept{}
 extern "C" {int _fltused=0;}
-EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,0,1};
+EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,1,1};
 EXPORT void _INIT_(){
     g_supported=supported_core();if(!g_supported)return;
     resolve_optional_imgui();
