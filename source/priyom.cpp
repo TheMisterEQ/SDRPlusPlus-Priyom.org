@@ -827,8 +827,8 @@ static void event_clock(const priyom::Event&e,priyom::i64 now,char*out,usize cap
     if(g_display_local){
         using ConvertFile= int(__stdcall*)(const WinFileTime*,WinSystemTime*);
         using ConvertLocal= int(__stdcall*)(const void*,const WinSystemTime*,WinSystemTime*);
-        static auto toSystem=(ConvertFile)GetProcAddress(GetModuleHandleA("kernel32.dll"),"FileTimeToSystemTime");
-        static auto toLocal=(ConvertLocal)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SystemTimeToTzSpecificLocalTime");
+        auto toSystem=(ConvertFile)GetProcAddress(GetModuleHandleA("kernel32.dll"),"FileTimeToSystemTime");
+        auto toLocal=(ConvertLocal)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SystemTimeToTzSpecificLocalTime");
         if(toSystem&&toLocal){
             u64 ticks=(u64)(e.utc+11644473600LL)*10000000ULL;
             WinFileTime ft={(u32)ticks,(u32)(ticks>>32)};WinSystemTime utc={},local={},today={};GetLocalTime(&today);
