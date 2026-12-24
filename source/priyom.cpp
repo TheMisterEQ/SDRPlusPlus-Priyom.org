@@ -200,25 +200,26 @@ static char g_auto_global_path[1024]={0};
 static char g_column_width_path[1024]={0};
 static char g_floating_size_path[1024]={0};
 // Relative column weights, never pixel widths. Both views keep their own layout.
-static float g_column_weights[2][6]={{100,125,145,70,80,40},{100,125,145,70,80,40}};
+static float g_column_weights[2][6]={{120,150,165,95,125,35},{120,150,165,95,125,35}};
 static priyom::table_layout::Capture g_column_capture[2]={};
 static bool g_column_dirty=false;
 // Remember the floating window size across SDR++ restarts. The persisted
 // geometry is independent of the ImGui window title and of the PL/EN build.
 // Desired visible grid: six column widths + seven 1px boundaries = 522px.
 // Border-to-grid margins: 10px left and 10px right, at 100% UI scale.
-static ImVec2 g_floating_size(850.0f,320.0f);
+static ImVec2 g_floating_size(720.0f,285.0f);
 static ImVec2 g_last_floating_size(0.0f,0.0f);
 static bool g_floating_size_observed=false,g_floating_size_dirty=false;
 // Apply the saved/default width once with ImGuiCond_Always to override old
 // imgui.ini layouts. Subsequent frames permit user resizing as normal.
 static bool g_apply_floating_size_first_frame=true;
 // Initial estimate for the first frame; replaced by measured toolbar geometry.
-static float g_toolbar_min_width=726.0f;
+static float g_toolbar_min_width=720.0f;
 
 // Both panels share one UTC clock cache, formatted at most once per second.
 static priyom::i64 g_utc_clock_second=-1;
 static char g_utc_clock_text[24]="UTC --:--:--";
+static bool g_display_local=false;
 static char g_local_clock_text[24]="LOCAL --:--:--";
 static char g_utc_clock_full[48]={0};
 // ImGuiIO layout for SDR++ 1.3.2 (unchanged in 2026-11-18 nightly):
@@ -515,7 +516,7 @@ static bool armed(const priyom::Key&k){for(int i=0;i<g_armed_count;i++)if(priyom
 static void save_ini(){
     if(!g_ini_path[0])return;
     char*buf=g_settings_write_buf;buf[0]=0;
-    append(buf,60000,"; SDR++ Priyom V2.5.3 - all plugin settings in one file\r\n");
+    append(buf,60000,"; SDR++ Priyom V2.5.4 - all plugin settings in one file\r\n");
     append(buf,60000,"[Window]\r\nwidth=");
     append_int(buf,60000,(unsigned)(g_floating_size.x+0.5f));
     append(buf,60000,"\r\nheight=");
@@ -523,6 +524,7 @@ static void save_ini(){
     append(buf,60000,"\r\nopacity=");
     append_int(buf,60000,(unsigned)(g_opacity_percent+0.5f));
     append(buf,60000,"\r\nlanguage=");append(buf,60000,priyom_language_ids[priyom_language]);
+    append(buf,60000,g_display_local?"\r\nlocal_time=1":"\r\nlocal_time=0");
     append(buf,60000,"\r\n\r\n[Table]\r\nsidebar_weights_v253=");
     for(int view=0;view<2;view++){
         if(view==1)append(buf,60000,"floating_weights_v253=");
@@ -612,7 +614,8 @@ static bool load_ini(){
                 unsigned n=0;const char*end=value;
                 if(section==1&&seq(line,"language")){int lang=priyom_language_index(value);if(lang>=0)priyom_language=lang;}
                 else if(section==1&&ini_number(end,n)&&!*end){
-                    if(seq(line,"width")&&n>0&&n<=1000000)g_floating_size.x=(float)n;
+                    if(seq(line,"local_time")&&n<=1)g_display_local=n!=0;
+                    else if(seq(line,"width")&&n>0&&n<=1000000)g_floating_size.x=(float)n;
                     else if(seq(line,"height")&&n>0&&n<=1000000)g_floating_size.y=(float)n;
                     else if(seq(line,"opacity")&&n>=20&&n<=100)g_opacity_percent=(float)n;
                 }else if(section==2){
@@ -821,6 +824,20 @@ static void auto_frame(void*,ContextHook*){
 
 static void event_clock(const priyom::Event&e,priyom::i64 now,char*out,usize cap){
     out[0]=0;
+    if(g_display_local){
+        using ConvertFile= int(__stdcall*)(const WinFileTime*,WinSystemTime*);
+        using ConvertLocal= int(__stdcall*)(const void*,const WinSystemTime*,WinSystemTime*);
+        static auto toSystem=(ConvertFile)GetProcAddress(GetModuleHandleA("kernel32.dll"),"FileTimeToSystemTime");
+        static auto toLocal=(ConvertLocal)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SystemTimeToTzSpecificLocalTime");
+        if(toSystem&&toLocal){
+            u64 ticks=(u64)(e.utc+11644473600LL)*10000000ULL;
+            WinFileTime ft={(u32)ticks,(u32)(ticks>>32)};WinSystemTime utc={},local={},today={};GetLocalTime(&today);
+            if(toSystem(&ft,&utc)&&toLocal(0,&utc,&local)){
+                if(local.year!=today.year||local.month!=today.month||local.day!=today.day){append_pad(out,cap,local.day,2);append(out,cap,".");append_pad(out,cap,local.month,2);append(out,cap," ");}
+                append_pad(out,cap,local.hour,2);append(out,cap,":");append_pad(out,cap,local.minute,2);return;
+            }
+        }
+    }
     priyom::i64 day=e.utc/86400,seconds=e.utc%86400;
     if(day!=now/86400){
         char date[24]={0};append_date(date,sizeof(date),day);
@@ -964,9 +981,10 @@ static void toolbar(bool floating,priyom::i64 now){
     if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_TOOLTIP_MASTER);
     ui_SameLine(0,7);update_utc_clock(now);
     char label[80];stable_label(label,sizeof(label),g_utc_clock_text,"utc_clock");
-    if(ui_Selectable(label,false,0,ImVec2(105,0)))open_schedule();
-    if(ui_IsItemHovered(0))ui_SetTooltip(PRIYOM_TOOLTIP_CLOCK,g_utc_clock_full);
-    ui_SameLine(0,7);ui_TextUnformatted(g_local_clock_text,0);
+    if(ui_Selectable(label,g_display_local==false,0,ImVec2(105,0))&&g_display_local){g_display_local=false;save_ini();}
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",g_utc_clock_full);
+    ui_SameLine(0,7);stable_label(label,sizeof(label),g_local_clock_text,"local_clock");
+    if(ui_Selectable(label,g_display_local,0,ImVec2(105,0))&&!g_display_local){g_display_local=true;save_ini();}
     if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_LOCAL_TIME);
     ui_SameLine(0,7);language_selector();
     ui_SameLine(0,7);
@@ -1021,7 +1039,7 @@ static void draw_panel(bool floating){
     const int view=floating?1:0;
     using namespace priyom::table_layout;
     if(ui_BeginTable(floating?"##priyom_float_table_v253":"##priyom_side_table_v253",6,flags,ImVec2(avail.x,table_height),0.0f)){
-        const char* headers[6]={PRIYOM_HEADER_STATION,PRIYOM_HEADER_FREQ,"QTH","UTC",PRIYOM_HEADER_COUNTDOWN,"Auto"};
+        const char* headers[6]={PRIYOM_HEADER_STATION,PRIYOM_HEADER_FREQ,"QTH",g_display_local?"LOCAL":"UTC",PRIYOM_HEADER_COUNTDOWN,"Auto"};
         for(int col=0;col<6;col++)ui_TableSetupColumn(headers[col],column_flags,g_column_weights[view][col],0);
         float measured[6]={};
         bool have_measurement=false;
@@ -1098,7 +1116,10 @@ static void window_frame(void*,ContextHook*){
     // Only the table owns vertical scrolling; the outer floating window should
     // not reserve a second scrollbar (it created the broad blank right stripe).
     const int floating_window_flags=(1<<3); // ImGuiWindowFlags_NoScrollbar
-    char title[128];stable_label(title,sizeof(title),PRIYOM_WINDOW_TITLE,"priyom_floating");
+    char title[128],visible_title[100]="Priyom v2.5.4 - ";const char* old_title=PRIYOM_WINDOW_TITLE;
+    append(visible_title,sizeof(visible_title),old_title+9);
+    if(g_display_local){for(usize i=0;visible_title[i];i++)if(visible_title[i]=='U'&&visible_title[i+1]=='T'&&visible_title[i+2]=='C'){char tail[100];copy(tail,sizeof(tail),visible_title+i+3);visible_title[i]=0;append(visible_title,sizeof(visible_title),"LOCAL");append(visible_title,sizeof(visible_title),tail);break;}}
+    stable_label(title,sizeof(title),visible_title,"priyom_floating");
     bool visible=ui_Begin(title,&g_float_open,floating_window_flags);
     if(g_float_open){
         ImVec2 pos=ui_GetWindowPos(),sz=ui_GetWindowSize();
@@ -1161,7 +1182,7 @@ void* operator new(usize,void*p) noexcept{return p;}
 void operator delete(void*) noexcept{}
 void operator delete(void*,usize) noexcept{}
 extern "C" {int _fltused=0;}
-EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,3,1};
+EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,4,1};
 EXPORT void _INIT_(){
     g_supported=supported_core();if(!g_supported)return;
     resolve_optional_imgui();
