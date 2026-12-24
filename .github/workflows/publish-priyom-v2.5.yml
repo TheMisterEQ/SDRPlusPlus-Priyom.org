@@ -1,4 +1,4 @@
-name: Build and publish Priyom V2.5.3
+name: Build and publish Priyom V2.5.4
 on:
   push:
     branches: [main]
@@ -56,13 +56,13 @@ jobs:
           git archive HEAD source README.md README_EN.md | tar -xf - -C /tmp/priyom-dist
           cp source/build_en/priyom.dll /tmp/priyom-dist/priyom.dll
           cp /tmp/priyom-live-audit.txt /tmp/priyom-dist/QTH-audit.txt
-          (cd /tmp/priyom-dist && zip -q -r "$GITHUB_WORKSPACE/Priyom_V2.5.3_Windows_x64.zip" .)
+          (cd /tmp/priyom-dist && zip -q -r "$GITHUB_WORKSPACE/Priyom_V2.5.4_Windows_x64.zip" .)
           cp source/build_en/priyom.dll priyom.dll
       - uses: actions/upload-artifact@v4
         with:
-          name: Priyom-V2.5.3-Windows-x64
+          name: Priyom-V2.5.4-Windows-x64
           path: |
-            Priyom_V2.5.3_Windows_x64.zip
+            Priyom_V2.5.4_Windows_x64.zip
             priyom.dll
             /tmp/priyom-live-audit.txt
       - name: Publish release
@@ -72,6 +72,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add priyom.dll
-          git diff --cached --quiet || git commit -m "Build Priyom V2.5.3 universal Windows x64 DLL"
+          git diff --cached --quiet || git commit -m "Build Priyom V2.5.4 universal Windows x64 DLL"
           git push origin HEAD:main
-          gh release create v2.5.3 priyom.dll Priyom_V2.5.3_Windows_x64.zip /tmp/priyom-live-audit.txt --target "$(git rev-parse HEAD)" --title "Priyom V2.5.3 — multilingual (Windows x64)" --notes "Runtime EN/RU/UK/DE/ES/PL selection, UTC and local clocks, single-line toolbar with schedule link and right-aligned opacity, improved QTH for all station categories and variants, and cached filtering. Toolbar-measured minimum floating window width, freely resizable height, six adjacent stretch columns with no horizontal scrolling, independent persisted proportions and automatic migration from legacy widths. Regression tests and live audit report included. Requires compatible SDR++ 1.3.2 Windows x64; runtime behavior still needs testing on the target installation."
+          gh release create v2.5.4 priyom.dll Priyom_V2.5.4_Windows_x64.zip /tmp/priyom-live-audit.txt --target "$(git rev-parse HEAD)" --title "Priyom V2.5.4 — multilingual (Windows x64)" --notes "Runtime EN/RU/UK/DE/ES/PL selection, clickable UTC and local clocks with table time-zone selection, single-line toolbar with schedule link and right-aligned opacity, improved QTH for all station categories and variants, and cached filtering. Toolbar-measured minimum floating window width, freely resizable height, six adjacent stretch columns with no horizontal scrolling, independent persisted proportions and automatic migration from legacy widths. Regression tests and live audit report included. Requires compatible SDR++ 1.3.2 Windows x64; runtime behavior still needs testing on the target installation."
