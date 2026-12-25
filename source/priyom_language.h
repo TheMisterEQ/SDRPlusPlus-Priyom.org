@@ -134,3 +134,11 @@ static constexpr PriyomText priyom_utc_time={{"Universal time","Всемирно
 #define PRIYOM_UTC_TIME (priyom_text(priyom_utc_time))
 static constexpr PriyomText priyom_full_schedule={{"Open full schedule on Priyom.org","Открыть полное расписание на Priyom.org","Відкрити повний розклад на Priyom.org","Vollständigen Zeitplan auf Priyom.org öffnen","Abrir el horario completo en Priyom.org","Otwórz pełny harmonogram na Priyom.org"},{"Open full schedule on Priyom.org","Otkryt polnoe raspisanie na Priyom.org","Vidkriti povniy rozklad na Priyom.org","Vollstandigen Zeitplan auf Priyom.org offnen","Abrir el horario completo en Priyom.org","Otworz pelny harmonogram na Priyom.org"}};
 #define PRIYOM_FULL_SCHEDULE (priyom_text(priyom_full_schedule))
+
+static constexpr PriyomText filter_filters={{"Filters","Фильтры","Фільтри","Filter","Filtros","Filtry"},{"Filters","Filtry","Filtry","Filter","Filtros","Filtry"}};
+static constexpr PriyomText filter_any={{"All","Все","Усі","Alle","Todos","Wszystkie"},{"All","Vse","Usi","Alle","Todos","Wszystkie"}};
+static constexpr PriyomText filter_mode={{"Mode","Режим","Режим","Modus","Modo","Tryb"},{"Mode","Rezhim","Rezhym","Modus","Modo","Tryb"}};
+static constexpr PriyomText filter_apply={{"Apply","Применить","Застосувати","Anwenden","Aplicar","Zastosuj"},{"Apply","Primenit","Zastosuvaty","Anwenden","Aplicar","Zastosuj"}};
+static constexpr PriyomText filter_clear={{"Clear","Очистить","Очистити","Löschen","Borrar","Wyczyść"},{"Clear","Ochistit","Ochystyty","Loschen","Borrar","Wyczysc"}};
+static constexpr PriyomText filter_cancel={{"Cancel","Отмена","Скасувати","Abbrechen","Cancelar","Anuluj"},{"Cancel","Otmena","Skasuvaty","Abbrechen","Cancelar","Anuluj"}};
+static constexpr PriyomText filter_invalid={{"Check kHz and HH:MM","Проверьте кГц и ЧЧ:ММ","Перевірте кГц і ГГ:ХХ","kHz und HH:MM prüfen","Revisa kHz y HH:MM","Sprawdź kHz i HH:MM"},{"Check kHz and HH:MM","Proverte kHz i HH:MM","Perevirte kHz i HH:MM","kHz und HH:MM prufen","Revisa kHz y HH:MM","Sprawdz kHz i HH:MM"}};

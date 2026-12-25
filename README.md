@@ -1,4 +1,4 @@
-# Priyom for SDR++ — V2.5.3
+# Priyom for SDR++ — V2.5.5
 
 **Live numbers-station schedules, one-click tuning, UTC countdowns and automatic frequency switching — directly inside SDR++.**
 
@@ -9,7 +9,8 @@ Priyom is an unofficial plugin for [SDR++](https://github.com/AlexandreRouma/SDR
 ## Features
 
 - **Live schedule:** Retrieve upcoming numbers-station transmissions from the Priyom calendar, with manual refresh and a tooltip indicating the last successful update.
-- **UTC timing:** Live UTC clock, scheduled transmission times and a per-row countdown to the next broadcast. Times shown by the plugin are UTC.
+- **UTC and LOCAL clocks** Click either clock to switch the table and last refresh time. Hover over Schedule for a description of its link.
+- **Filters** Use the funnel beside search to select a station, QTH and mode, enter lower and upper kHz limits and set a start time range (HH:MM). The range follows the selected clock and can cross midnight. Apply combines these filters with your search in both views. Clear resets the panel and keeps the search. Time expressions typed into search remain in UTC. Filters do not change auto-tuning.
 - **Search and filtering:** Combine station ID, modulation, exact frequency or frequency range, Priyom QTH country and UTC start time (or time range) using commas in any order. Every condition must match (AND).
 - **One-click tuning:** Click a frequency/mode entry to tune the currently selected SDR++ radio. Click a station name to open its Priyom page, or a UTC time to open that station's schedule.
 - **Automatic tuning:** Tick **Auto** for individual transmissions. When the master **Auto** switch is enabled and the radio is ready, the plugin attempts tuning about 10 seconds before a selected transmission. The global switch does not erase individual selections.

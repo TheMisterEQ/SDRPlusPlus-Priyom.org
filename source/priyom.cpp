@@ -1,4 +1,4 @@
-// Priyom SDR++ plugin v2.5.3 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
+// Priyom SDR++ plugin v2.5.5 - Windows x64, SDR++ 1.3.2 nightly (2026-11-18)
 // Independent of Essential++; does not patch the SDR++ core or toolbar.
 // Priyom calendar protocol: https://github.com/priyom/calendar-web-viewer/blob/master/src/fetch-priyom.js
 // SPDX-License-Identifier: MIT
@@ -166,7 +166,8 @@ DLLIMPORT int __stdcall WinHttpCloseHandle(void*);
 #include "priyom_scheduler.h"
 #include "priyom_links.h"
 #include "priyom_countdown.h"
-#include "priyom_filter.h"
+#include "priyom_advanced.h"
+static priyom::ScheduleFilter g_advanced={};
 #include "priyom_qth.h"
 #include "priyom_flags.h"
 #include "priyom_language.h"
@@ -221,7 +222,7 @@ static priyom::i64 g_utc_clock_second=-1;
 static char g_utc_clock_text[24]="UTC --:--:--";
 static bool g_display_local=false;
 static char g_local_clock_text[24]="LOCAL --:--:--";
-static char g_utc_clock_full[48]={0};
+
 // ImGuiIO layout for SDR++ 1.3.2 (unchanged in 2026-11-18 nightly):
 // MousePos=0xD04, MouseWheel=0xD14. Check MousePos against GetMousePos()
 // before writing; do not touch VFO or re-tune as an input workaround.
@@ -308,11 +309,6 @@ static void update_utc_clock(priyom::i64 now){
     g_utc_clock_second=now;
     copy(g_utc_clock_text,sizeof(g_utc_clock_text),"UTC ");
     append_utc_hms(g_utc_clock_text,sizeof(g_utc_clock_text),now);
-    g_utc_clock_full[0]=0;
-    append_date(g_utc_clock_full,sizeof(g_utc_clock_full),now/86400);
-    append(g_utc_clock_full,sizeof(g_utc_clock_full)," ");
-    append_utc_hms(g_utc_clock_full,sizeof(g_utc_clock_full),now);
-    append(g_utc_clock_full,sizeof(g_utc_clock_full)," UTC");
     WinSystemTime local={};GetLocalTime(&local);
     copy(g_local_clock_text,sizeof(g_local_clock_text),"LOCAL ");append_pad(g_local_clock_text,sizeof(g_local_clock_text),local.hour,2);append(g_local_clock_text,sizeof(g_local_clock_text),":");append_pad(g_local_clock_text,sizeof(g_local_clock_text),local.minute,2);append(g_local_clock_text,sizeof(g_local_clock_text),":");append_pad(g_local_clock_text,sizeof(g_local_clock_text),local.second,2);
 }
@@ -822,21 +818,32 @@ static void auto_frame(void*,ContextHook*){
     }
 }
 
+static bool local_stamp(priyom::i64 stamp,WinSystemTime& local){
+    using ConvertFile=int(__stdcall*)(const WinFileTime*,WinSystemTime*);
+    using ConvertLocal=int(__stdcall*)(const void*,const WinSystemTime*,WinSystemTime*);
+    auto kernel=GetModuleHandleA("kernel32.dll");
+    auto a=(ConvertFile)GetProcAddress(kernel,"FileTimeToSystemTime");
+    auto b=(ConvertLocal)GetProcAddress(kernel,"SystemTimeToTzSpecificLocalTime");
+    u64 ticks=(u64)(stamp+11644473600LL)*10000000ULL;
+    WinFileTime ft={(u32)ticks,(u32)(ticks>>32)};
+    WinSystemTime utc={};
+    return a && b && a(&ft,&utc) && b(nullptr,&utc,&local);
+}
+static int schedule_minute(priyom::i64 stamp){
+    WinSystemTime local={};
+    if(g_advanced.timed() && g_display_local && local_stamp(stamp,local))
+        return local.hour*60+local.minute;
+    return int(stamp%86400/60);
+}
 static void event_clock(const priyom::Event&e,priyom::i64 now,char*out,usize cap){
     out[0]=0;
-    if(g_display_local){
-        using ConvertFile= int(__stdcall*)(const WinFileTime*,WinSystemTime*);
-        using ConvertLocal= int(__stdcall*)(const void*,const WinSystemTime*,WinSystemTime*);
-        auto toSystem=(ConvertFile)GetProcAddress(GetModuleHandleA("kernel32.dll"),"FileTimeToSystemTime");
-        auto toLocal=(ConvertLocal)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SystemTimeToTzSpecificLocalTime");
-        if(toSystem&&toLocal){
-            u64 ticks=(u64)(e.utc+11644473600LL)*10000000ULL;
-            WinFileTime ft={(u32)ticks,(u32)(ticks>>32)};WinSystemTime utc={},local={},today={};GetLocalTime(&today);
-            if(toSystem(&ft,&utc)&&toLocal(0,&utc,&local)){
-                if(local.year!=today.year||local.month!=today.month||local.day!=today.day){append_pad(out,cap,local.day,2);append(out,cap,".");append_pad(out,cap,local.month,2);append(out,cap," ");}
-                append_pad(out,cap,local.hour,2);append(out,cap,":");append_pad(out,cap,local.minute,2);return;
-            }
+    WinSystemTime local={};
+    if(g_display_local && local_stamp(e.utc,local)){
+        WinSystemTime today={};GetLocalTime(&today);
+        if(local.year!=today.year||local.month!=today.month||local.day!=today.day){
+            append_pad(out,cap,local.day,2);append(out,cap,".");append_pad(out,cap,local.month,2);append(out,cap," ");
         }
+        append_pad(out,cap,local.hour,2);append(out,cap,":");append_pad(out,cap,local.minute,2);return;
     }
     priyom::i64 day=e.utc/86400,seconds=e.utc%86400;
     if(day!=now/86400){
@@ -886,7 +893,8 @@ static void update_ui_cache(priyom::i64 now){
             const priyom::Event& e=g_ui_snapshot[i];
             const char* qth=g_ui_event_qth[i];
             if(e.utc>now-60&&e.utc+60<g_ui_next_expiry)g_ui_next_expiry=e.utc+60;
-            if(e.utc>now-60&&priyom::filter_match_event(e,g_station_filter,
+            if(e.utc>now-60 && g_advanced.matches(e,qth,schedule_minute(e.utc)) &&
+               priyom::filter_match_event(e,g_station_filter,
                     qth?priyom_display_country(qth):nullptr))
                 g_ui_rows[g_ui_row_count++]=i;
         }
@@ -918,28 +926,18 @@ static void refresh_button(){
         return;
     }
     char tooltip[384];copy(tooltip,sizeof(tooltip),PRIYOM_LAST_UPDATE);
-    bool local_ok=false;
-    if(g_display_local){
-        using ConvertFile=int(__stdcall*)(const WinFileTime*,WinSystemTime*);
-        using ConvertLocal=int(__stdcall*)(const void*,const WinSystemTime*,WinSystemTime*);
-        auto a=(ConvertFile)GetProcAddress(GetModuleHandleA("kernel32.dll"),"FileTimeToSystemTime");
-        auto b=(ConvertLocal)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SystemTimeToTzSpecificLocalTime");
-        u64 ticks=(u64)(last+11644473600LL)*10000000ULL;
-        WinFileTime ft={(u32)ticks,(u32)(ticks>>32)};WinSystemTime utc={},local={};
-        if(a&&b&&a(&ft,&utc)&&b(0,&utc,&local)){
-            append_pad(tooltip,sizeof(tooltip),local.year,4);append(tooltip,sizeof(tooltip),"-");
-            append_pad(tooltip,sizeof(tooltip),local.month,2);append(tooltip,sizeof(tooltip),"-");
-            append_pad(tooltip,sizeof(tooltip),local.day,2);append(tooltip,sizeof(tooltip)," ");
-            append_pad(tooltip,sizeof(tooltip),local.hour,2);append(tooltip,sizeof(tooltip),":");
-            append_pad(tooltip,sizeof(tooltip),local.minute,2);append(tooltip,sizeof(tooltip),":");
-            append_pad(tooltip,sizeof(tooltip),local.second,2);append(tooltip,sizeof(tooltip)," LOCAL");local_ok=true;
-        }
-    }
-    if(!local_ok){
-    append_date(tooltip,sizeof(tooltip),last/86400);
-    append(tooltip,sizeof(tooltip)," ");
-    append_utc_hms(tooltip,sizeof(tooltip),last);
-    append(tooltip,sizeof(tooltip)," UTC");
+    WinSystemTime local={};
+    if(g_display_local && local_stamp(last,local)){
+        append_pad(tooltip,sizeof(tooltip),local.year,4);append(tooltip,sizeof(tooltip),"-");
+        append_pad(tooltip,sizeof(tooltip),local.month,2);append(tooltip,sizeof(tooltip),"-");
+        append_pad(tooltip,sizeof(tooltip),local.day,2);append(tooltip,sizeof(tooltip)," ");
+        append_utc_hms(tooltip,sizeof(tooltip),local.hour*3600+local.minute*60+local.second);
+        append(tooltip,sizeof(tooltip)," LOCAL");
+    }else{
+        append_date(tooltip,sizeof(tooltip),last/86400);
+        append(tooltip,sizeof(tooltip)," ");
+        append_utc_hms(tooltip,sizeof(tooltip),last);
+        append(tooltip,sizeof(tooltip)," UTC");
     }
     if(fetch_state==2)append(tooltip,sizeof(tooltip),PRIYOM_LAST_FAILED);
     ui_SetTooltip("%s",tooltip);
@@ -1000,10 +998,10 @@ static void toolbar(bool floating,priyom::i64 now){
     if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_TOOLTIP_MASTER);
     ui_SameLine(0,7);update_utc_clock(now);
     char label[80];stable_label(label,sizeof(label),g_utc_clock_text,"utc_clock");
-    if(ui_Selectable(label,g_display_local==false,0,ImVec2(105,0))&&g_display_local){g_display_local=false;save_ini();}
+    if(ui_Selectable(label,g_display_local==false,0,ImVec2(105,0))&&g_display_local){g_display_local=false;++g_filter_revision;save_ini();}
     if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_UTC_TIME);
     ui_SameLine(0,7);stable_label(label,sizeof(label),g_local_clock_text,"local_clock");
-    if(ui_Selectable(label,g_display_local,0,ImVec2(105,0))&&!g_display_local){g_display_local=true;save_ini();}
+    if(ui_Selectable(label,g_display_local,0,ImVec2(105,0))&&!g_display_local){g_display_local=true;++g_filter_revision;save_ini();}
     if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_LOCAL_TIME);
     ui_SameLine(0,7);language_selector();
     ui_SameLine(0,7);
@@ -1031,21 +1029,141 @@ static void toolbar(bool floating,priyom::i64 now){
     if(g_opacity_dirty&&ui_IsItemDeactivatedAfterEdit()){save_opacity();g_opacity_dirty=false;}
     if(child)g_fn_end_child();ui_PopID();
 }
-static void station_search(bool floating){
+// The sidebar and floating view share applied filters but edit independent drafts.
+struct FilterEditor {
+    priyom::ScheduleFilter draft;
+    bool open,invalid;
+};
+static FilterEditor editors[2]={};
+
+static const char* option_name(int field,const char* value){
+    if(!*value)return priyom_text(filter_any);
+    return field==1?priyom_display_country(value):value;
+}
+static bool before_name(const char* a,const char* b){
+    while(*a && *a==*b){++a;++b;}
+    return (u8)*a<(u8)*b;
+}
+static void filter_choice(int field,const char* label,char* value,usize cap,float width,priyom::i64 now){
+    ui_PushID(field);
+    const char* current=option_name(field,value);
+    bool combo=g_fn_begin_combo && g_fn_end_combo;
+    ui_SetNextItemWidth(width);
+    if(combo?g_fn_begin_combo("##choice",current,0):ui_Button(current,ImVec2(width,0))){
+        // Pointers are only used while drawing this control. The selected value is copied.
+        static const char* choices[1025];
+        int count=1;
+        choices[0]="";
+        for(int i=0;i<g_ui_snapshot_count;++i){
+            const auto& e=g_ui_snapshot[i];
+            if(e.utc<=now-60)continue;
+            const char* v=field==0?e.station:field==1?g_ui_event_qth[i]:e.mode;
+            if(!v || !*v)continue;
+            int j=1;
+            while(j<count && before_name(choices[j],v))++j;
+            if(j<count && seq(choices[j],v))continue;
+            for(int k=count;k>j;--k)choices[k]=choices[k-1];
+            choices[j]=v;++count;
+        }
+        if(combo){
+            for(int i=0;i<count;++i){
+                ui_PushID(i);
+                if(ui_Selectable(option_name(field,choices[i]),seq(value,choices[i]),0,ImVec2()))
+                    copy(value,cap,choices[i]);
+                ui_PopID();
+            }
+            g_fn_end_combo();
+        }else{
+            int i=0;
+            while(i<count && !seq(value,choices[i]))++i;
+            copy(value,cap,choices[i+1<count?i+1:0]);
+        }
+    }
+    ui_SameLine(0,5);ui_TextUnformatted(label,nullptr);
+    ui_PopID();
+}
+static void filter_range(int id,const char* unit,const char* hint,char* a,char* b,usize cap,float width){
+    ui_PushID(id);
+    ui_SetNextItemWidth(width);
+    ui_InputTextWithHint("##lo",hint,a,cap,0,0,0);
+    ui_SameLine(0,4);ui_TextUnformatted("-",nullptr);ui_SameLine(0,4);
+    ui_SetNextItemWidth(width);
+    ui_InputTextWithHint("##hi",hint,b,cap,0,0,0);
+    ui_SameLine(0,5);ui_TextUnformatted(unit,nullptr);
+    ui_PopID();
+}
+static void filter_panel(bool floating,float buttonWidth,priyom::i64 now){
+    auto& editor=editors[floating?1:0];
+    auto& f=editor.draft;
+    ui_SameLine(0,6);
+    ImVec2 p=g_fn_cursor_pos?g_fn_cursor_pos():ImVec2();
+    char label[80]={};
+    bool icon=g_fn_cursor_pos && g_fn_draw_list && g_fn_rect;
+    if(icon)append(label,sizeof(label),"    ");
+    append(label,sizeof(label),priyom_text(filter_filters));
+    if(g_advanced.active())append(label,sizeof(label)," *");
+    append(label,sizeof(label),"###advanced");
+    if(ui_Button(label,ImVec2(buttonWidth,0))){
+        editor.open=!editor.open;
+        editor.invalid=false;
+        f=g_advanced;
+    }
+    if(icon){
+        ImDrawList* dl=g_fn_draw_list();
+        if(dl)for(int y=0;y<11;++y){
+            float inset=y<6?float(y):5.f;
+            g_fn_rect(dl,ImVec2(p.x+7+inset,p.y+5+y),ImVec2(p.x+20-inset,p.y+6+y),
+                      g_advanced.active()?0xff55ddff:0xfff0e2ad,0,0);
+        }
+    }
+    if(!editor.open)return;
+    bool child=g_fn_begin_child && g_fn_end_child;
+    float height=floating?ui_GetContentRegionAvail().y-5:205;
+    if(height>205)height=205;
+    if(height<15)return;
+    bool draw=!child || g_fn_begin_child("##advanced_controls",ImVec2(0,height),true,0);
+    if(draw){
+        float w=ui_GetContentRegionAvail().x;
+        float choice=w>340?230:w*0.63f;
+        filter_choice(0,PRIYOM_HEADER_STATION,f.station,sizeof(f.station),choice,now);
+        filter_choice(1,"QTH",f.country,sizeof(f.country),choice,now);
+        filter_choice(2,priyom_text(filter_mode),f.mode,sizeof(f.mode),choice,now);
+        float half=(choice-16)*0.5f;
+        if(half<25)half=25;
+        filter_range(3,"kHz","kHz",f.low,f.high,sizeof(f.low),half);
+        filter_range(4,g_display_local?"LOCAL":"UTC","HH:MM",f.from,f.to,sizeof(f.from),half);
+        if(ui_Button(priyom_text(filter_apply),ImVec2())){
+            editor.invalid=!f.validate();
+            if(!editor.invalid){g_advanced=f;++g_filter_revision;editor.open=false;}
+        }
+        if(w>310)ui_SameLine(0,6);
+        if(ui_Button(priyom_text(filter_clear),ImVec2())){
+            g_advanced={};++g_filter_revision;editor.open=false;
+        }
+        if(w>310)ui_SameLine(0,6);
+        if(ui_Button(priyom_text(filter_cancel),ImVec2()))editor.open=false;
+        if(editor.invalid)ui_TextUnformatted(priyom_text(filter_invalid),nullptr);
+    }
+    if(child)g_fn_end_child();
+}
+static void station_search(bool floating,priyom::i64 now){
     // One shared filter for floating and sidebar views; no network calls.
-    ui_SetNextItemWidth(-1.0f);
+    float available=ui_GetContentRegionAvail().x;
+    float buttonWidth=available>205?116.f:available*0.55f;
+    ui_SetNextItemWidth(-buttonWidth-6.f);
     if(ui_InputTextWithHint(floating?"##priyom_search_float":"##priyom_search_side",
              PRIYOM_SEARCH_HINT,
              g_station_filter,sizeof(g_station_filter),0,0,0)){
         ++g_filter_revision;
     }
+    filter_panel(floating,buttonWidth,now);
 }
 static void draw_panel(bool floating){
     // Only controls and table. Both panels share the same opacity and schedule.
     priyom::i64 now=utc_now();
     toolbar(floating,now);
     if(floating&&ui_GetContentRegionAvail().y<24.0f)return;
-    station_search(floating);
+    station_search(floating,now);
     update_ui_cache(now);
     int row_count=g_ui_row_count;
     const int*rows=g_ui_rows;
