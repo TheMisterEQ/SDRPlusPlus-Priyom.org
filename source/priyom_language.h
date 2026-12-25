@@ -129,3 +129,8 @@ static const char*priyom_display_country(const char*country){
 
 static constexpr PriyomText priyom_schedule={{"Schedule","Расписание","Розклад","Zeitplan","Horario","Harmonogram"},{"Schedule","Raspisanie","Rozklad","Zeitplan","Horario","Harmonogram"}};
 #define PRIYOM_SCHEDULE (priyom_text(priyom_schedule))
+
+static constexpr PriyomText priyom_utc_time={{"Universal time","Всемирное время","Всесвітній час","Weltzeit","Tiempo universal","Czas uniwersalny"},{"Universal time","Vsemirnoe vremya","Vsesvitniy chas","Weltzeit","Tiempo universal","Czas uniwersalny"}};
+#define PRIYOM_UTC_TIME (priyom_text(priyom_utc_time))
+static constexpr PriyomText priyom_full_schedule={{"Open full schedule on Priyom.org","Открыть полное расписание на Priyom.org","Відкрити повний розклад на Priyom.org","Vollständigen Zeitplan auf Priyom.org öffnen","Abrir el horario completo en Priyom.org","Otwórz pełny harmonogram na Priyom.org"},{"Open full schedule on Priyom.org","Otkryt polnoe raspisanie na Priyom.org","Vidkriti povniy rozklad na Priyom.org","Vollstandigen Zeitplan auf Priyom.org offnen","Abrir el horario completo en Priyom.org","Otworz pelny harmonogram na Priyom.org"}};
+#define PRIYOM_FULL_SCHEDULE (priyom_text(priyom_full_schedule))
