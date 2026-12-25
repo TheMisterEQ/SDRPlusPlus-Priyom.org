@@ -516,7 +516,7 @@ static bool armed(const priyom::Key&k){for(int i=0;i<g_armed_count;i++)if(priyom
 static void save_ini(){
     if(!g_ini_path[0])return;
     char*buf=g_settings_write_buf;buf[0]=0;
-    append(buf,60000,"; SDR++ Priyom V2.5.4 - all plugin settings in one file\r\n");
+    append(buf,60000,"; SDR++ Priyom V2.5.5 - all plugin settings in one file\r\n");
     append(buf,60000,"[Window]\r\nwidth=");
     append_int(buf,60000,(unsigned)(g_floating_size.x+0.5f));
     append(buf,60000,"\r\nheight=");
@@ -918,10 +918,29 @@ static void refresh_button(){
         return;
     }
     char tooltip[384];copy(tooltip,sizeof(tooltip),PRIYOM_LAST_UPDATE);
+    bool local_ok=false;
+    if(g_display_local){
+        using ConvertFile=int(__stdcall*)(const WinFileTime*,WinSystemTime*);
+        using ConvertLocal=int(__stdcall*)(const void*,const WinSystemTime*,WinSystemTime*);
+        auto a=(ConvertFile)GetProcAddress(GetModuleHandleA("kernel32.dll"),"FileTimeToSystemTime");
+        auto b=(ConvertLocal)GetProcAddress(GetModuleHandleA("kernel32.dll"),"SystemTimeToTzSpecificLocalTime");
+        u64 ticks=(u64)(last+11644473600LL)*10000000ULL;
+        WinFileTime ft={(u32)ticks,(u32)(ticks>>32)};WinSystemTime utc={},local={};
+        if(a&&b&&a(&ft,&utc)&&b(0,&utc,&local)){
+            append_pad(tooltip,sizeof(tooltip),local.year,4);append(tooltip,sizeof(tooltip),"-");
+            append_pad(tooltip,sizeof(tooltip),local.month,2);append(tooltip,sizeof(tooltip),"-");
+            append_pad(tooltip,sizeof(tooltip),local.day,2);append(tooltip,sizeof(tooltip)," ");
+            append_pad(tooltip,sizeof(tooltip),local.hour,2);append(tooltip,sizeof(tooltip),":");
+            append_pad(tooltip,sizeof(tooltip),local.minute,2);append(tooltip,sizeof(tooltip),":");
+            append_pad(tooltip,sizeof(tooltip),local.second,2);append(tooltip,sizeof(tooltip)," LOCAL");local_ok=true;
+        }
+    }
+    if(!local_ok){
     append_date(tooltip,sizeof(tooltip),last/86400);
     append(tooltip,sizeof(tooltip)," ");
     append_utc_hms(tooltip,sizeof(tooltip),last);
     append(tooltip,sizeof(tooltip)," UTC");
+    }
     if(fetch_state==2)append(tooltip,sizeof(tooltip),PRIYOM_LAST_FAILED);
     ui_SetTooltip("%s",tooltip);
 }
@@ -982,7 +1001,7 @@ static void toolbar(bool floating,priyom::i64 now){
     ui_SameLine(0,7);update_utc_clock(now);
     char label[80];stable_label(label,sizeof(label),g_utc_clock_text,"utc_clock");
     if(ui_Selectable(label,g_display_local==false,0,ImVec2(105,0))&&g_display_local){g_display_local=false;save_ini();}
-    if(ui_IsItemHovered(0))ui_SetTooltip("%s",g_utc_clock_full);
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_UTC_TIME);
     ui_SameLine(0,7);stable_label(label,sizeof(label),g_local_clock_text,"local_clock");
     if(ui_Selectable(label,g_display_local,0,ImVec2(105,0))&&!g_display_local){g_display_local=true;save_ini();}
     if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_LOCAL_TIME);
@@ -990,6 +1009,7 @@ static void toolbar(bool floating,priyom::i64 now){
     ui_SameLine(0,7);
     stable_label(label,sizeof(label),PRIYOM_SCHEDULE,"main_schedule");
     if(ui_Button(label,ImVec2()))open_schedule();
+    if(ui_IsItemHovered(0))ui_SetTooltip("%s",PRIYOM_FULL_SCHEDULE);
     // Reserve 100px at right edge, even if the title or language grows.
     ui_SameLine(0,7);
     if(g_fn_get_cursor_x&&g_fn_set_cursor_x){
@@ -1116,10 +1136,7 @@ static void window_frame(void*,ContextHook*){
     // Only the table owns vertical scrolling; the outer floating window should
     // not reserve a second scrollbar (it created the broad blank right stripe).
     const int floating_window_flags=(1<<3); // ImGuiWindowFlags_NoScrollbar
-    char title[128],visible_title[100]="Priyom v2.5.4 - ";const char* old_title=PRIYOM_WINDOW_TITLE;
-    append(visible_title,sizeof(visible_title),old_title+9);
-    if(g_display_local){for(usize i=0;visible_title[i];i++)if(visible_title[i]=='U'&&visible_title[i+1]=='T'&&visible_title[i+2]=='C'){char tail[100];copy(tail,sizeof(tail),visible_title+i+3);visible_title[i]=0;append(visible_title,sizeof(visible_title),"LOCAL");append(visible_title,sizeof(visible_title),tail);break;}}
-    stable_label(title,sizeof(title),visible_title,"priyom_floating");
+    char title[128];stable_label(title,sizeof(title),"Priyom v2.5.5","priyom_floating");
     bool visible=ui_Begin(title,&g_float_open,floating_window_flags);
     if(g_float_open){
         ImVec2 pos=ui_GetWindowPos(),sz=ui_GetWindowSize();
@@ -1182,7 +1199,7 @@ void* operator new(usize,void*p) noexcept{return p;}
 void operator delete(void*) noexcept{}
 void operator delete(void*,usize) noexcept{}
 extern "C" {int _fltused=0;}
-EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,4,1};
+EXPORT const ModuleManager::ModuleInfo_t _INFO_={"Priyom","Priyom station schedules, UTC clock/countdown, global/per-event auto-tune","OpenAI",2,5,5,1};
 EXPORT void _INIT_(){
     g_supported=supported_core();if(!g_supported)return;
     resolve_optional_imgui();
